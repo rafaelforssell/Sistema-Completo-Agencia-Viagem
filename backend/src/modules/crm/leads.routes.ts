@@ -7,13 +7,16 @@ import { asyncHandler } from "../../middleware/async-handler";
 import { parsePagination, paginatedResponse } from "../../utils/pagination";
 import { toNumber } from "../../utils/decimal";
 
-const ETAPA_LEAD = ["novo", "contato", "proposta", "fechado", "perdido"] as const;
+const ETAPA_LEAD = ["orcar", "enviado", "aguardando_cliente", "reuniao", "fechado", "perdido"] as const;
 
 const leadSchema = z.object({
   nome: z.string().min(2, "Informe o nome."),
   email: z.string().email().optional().or(z.literal("")),
   telefone: z.string().optional().or(z.literal("")),
   origem: z.string().optional().or(z.literal("")),
+  cidadeOrigem: z.string().optional().or(z.literal("")),
+  destino: z.string().optional().or(z.literal("")),
+  dataViagem: z.string().optional().or(z.literal("")),
   etapa: z.enum(ETAPA_LEAD),
   clienteId: z.string().optional().or(z.literal("")),
   valorEstimado: z.number().nonnegative().optional(),
@@ -27,6 +30,9 @@ function serializeLead(lead: Lead) {
     email: lead.email ?? undefined,
     telefone: lead.telefone ?? undefined,
     origem: lead.origem ?? undefined,
+    cidadeOrigem: lead.cidadeOrigem ?? undefined,
+    destino: lead.destino ?? undefined,
+    dataViagem: lead.dataViagem?.toISOString().slice(0, 10),
     etapa: lead.etapa,
     clienteId: lead.clienteId ?? undefined,
     valorEstimado: toNumber(lead.valorEstimado),
@@ -87,6 +93,9 @@ leadsRouter.post(
         email: input.email || null,
         telefone: input.telefone || null,
         origem: input.origem || null,
+        cidadeOrigem: input.cidadeOrigem || null,
+        destino: input.destino || null,
+        dataViagem: input.dataViagem ? new Date(input.dataViagem) : null,
         etapa: input.etapa,
         clienteId: input.clienteId || null,
         valorEstimado: input.valorEstimado ?? null,
@@ -106,6 +115,9 @@ leadsRouter.put(
     if (input.email !== undefined) data.email = input.email || null;
     if (input.telefone !== undefined) data.telefone = input.telefone || null;
     if (input.origem !== undefined) data.origem = input.origem || null;
+    if (input.cidadeOrigem !== undefined) data.cidadeOrigem = input.cidadeOrigem || null;
+    if (input.destino !== undefined) data.destino = input.destino || null;
+    if (input.dataViagem !== undefined) data.dataViagem = input.dataViagem ? new Date(input.dataViagem) : null;
     if (input.etapa !== undefined) data.etapa = input.etapa;
     if (input.clienteId !== undefined) {
       data.cliente = input.clienteId ? { connect: { id: input.clienteId } } : { disconnect: true };

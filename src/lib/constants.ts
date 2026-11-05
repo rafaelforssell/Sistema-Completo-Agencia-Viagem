@@ -200,9 +200,10 @@ export const STATUS_VENDA_OPTIONS = Object.entries(STATUS_VENDA_LABEL).map(
 );
 
 export const ETAPA_LEAD_LABEL: Record<EtapaLead, string> = {
-  novo: "Novo",
-  contato: "Contato",
-  proposta: "Proposta",
+  orcar: "Orçar",
+  enviado: "Enviado",
+  aguardando_cliente: "Aguardando cliente",
+  reuniao: "Reunião",
   fechado: "Fechado",
   perdido: "Perdido",
 };
@@ -210,6 +211,22 @@ export const ETAPA_LEAD_LABEL: Record<EtapaLead, string> = {
 export const ETAPA_LEAD_OPTIONS = Object.entries(ETAPA_LEAD_LABEL).map(
   ([value, label]) => ({ value: value as EtapaLead, label })
 );
+
+// Bagagens de um trecho: cada tipo guarda a quantidade (0 = não incluída).
+export const BAGAGEM_TIPOS = [
+  { campo: "bagMochila", label: "Mochila ou bolsa" },
+  { campo: "bagMao", label: "Mala de bordo" },
+  { campo: "bagDespachada", label: "Bagagem despachada" },
+  { campo: "bagExtra", label: "Bagagem extra" },
+] as const;
+
+export type CampoBagagem = (typeof BAGAGEM_TIPOS)[number]["campo"];
+
+export function resumoBagagens(trecho: Partial<Record<CampoBagagem, number>>) {
+  return BAGAGEM_TIPOS.filter((b) => (trecho[b.campo] ?? 0) > 0)
+    .map((b) => `${trecho[b.campo]}× ${b.label.toLowerCase()}`)
+    .join(", ");
+}
 
 export const TIPO_INTERACAO_CRM_LABEL: Record<TipoInteracaoCrm, string> = {
   ligacao: "Ligação",

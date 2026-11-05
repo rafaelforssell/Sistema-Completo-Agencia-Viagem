@@ -18,6 +18,7 @@ import { leadsRouter } from "./modules/crm/leads.routes";
 import { interacoesCrmRouter } from "./modules/crm/interacoes.routes";
 import { tarefasCrmRouter } from "./modules/crm/tarefas.routes";
 import { voosRouter } from "./modules/integracoes/voo.routes";
+import { agenciaRouter } from "./modules/agencia/agencia.routes";
 
 export const app = express();
 
@@ -61,6 +62,7 @@ api.use("/anexos", requireAuth, anexosRouter);
 api.use("/dashboard", requireAuth, dashboardRouter);
 api.use("/atividades", requireAuth, atividadesRouter);
 api.use("/alertas", requireAuth, alertasRouter);
+api.use("/agencia", requireAuth, agenciaRouter);
 
 app.use("/api", api);
 

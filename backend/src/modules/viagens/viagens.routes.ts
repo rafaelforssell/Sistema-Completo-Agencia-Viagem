@@ -31,6 +31,7 @@ import {
   passageirosRouter,
   serializePassageiro,
 } from "./passageiros.routes";
+import { buscarAgencia } from "../agencia/agencia.routes";
 import { generateVoucherPdf, voucherUrl } from "./voucher.service";
 
 const textoOpcional = z.string().optional().or(z.literal(""));
@@ -53,6 +54,11 @@ const trechoSchema = z.object({
   aeronave: textoOpcional,
   classe: textoOpcional,
   bagagem: textoOpcional,
+  localizador: textoOpcional,
+  bagMochila: z.number().int().min(0).max(20).optional(),
+  bagMao: z.number().int().min(0).max(20).optional(),
+  bagDespachada: z.number().int().min(0).max(20).optional(),
+  bagExtra: z.number().int().min(0).max(20).optional(),
 });
 
 const comissaoViagemSchema = z.object({
@@ -113,6 +119,11 @@ function trechosToData(trechos: z.infer<typeof trechoSchema>[]) {
     aeronave: t.aeronave || null,
     classe: t.classe || null,
     bagagem: t.bagagem || null,
+    localizador: t.localizador?.trim().toUpperCase() || null,
+    bagMochila: t.bagMochila ?? 0,
+    bagMao: t.bagMao ?? 0,
+    bagDespachada: t.bagDespachada ?? 0,
+    bagExtra: t.bagExtra ?? 0,
   }));
 }
 
@@ -170,6 +181,11 @@ export function serializeTrecho(trecho: VooTrecho) {
     aeronave: trecho.aeronave ?? undefined,
     classe: trecho.classe ?? undefined,
     bagagem: trecho.bagagem ?? undefined,
+    localizador: trecho.localizador ?? undefined,
+    bagMochila: trecho.bagMochila,
+    bagMao: trecho.bagMao,
+    bagDespachada: trecho.bagDespachada,
+    bagExtra: trecho.bagExtra,
   };
 }
 
@@ -490,11 +506,11 @@ viagensRouter.post(
   asyncHandler(async (req, res) => {
     const viagem = await prisma.viagem.findUnique({
       where: { id: req.params.id },
-      include: { cliente: true, passageiros: true, pagamentos: true },
+      include: { cliente: true, passageiros: true, pagamentos: true, trechos: true },
     });
     if (!viagem) throw HttpError.notFound("Viagem não encontrada.");
 
-    const filename = await generateVoucherPdf(viagem);
+    const filename = await generateVoucherPdf(viagem, await buscarAgencia());
     const url = voucherUrl(filename);
 
     const voucher = await prisma.voucher.upsert({

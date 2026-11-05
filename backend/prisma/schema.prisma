@@ -113,6 +113,11 @@ model VooTrecho {
   aeronave         String?
   classe           String?
   bagagem          String?
+  localizador      String?
+  bagMochila       Int           @default(0)
+  bagMao           Int           @default(0)
+  bagDespachada    Int           @default(0)
+  bagExtra         Int           @default(0)
   criadoEm         DateTime      @default(now())
   atualizadoEm     DateTime      @updatedAt
 
@@ -494,9 +499,10 @@ model NumeroPedidoExtra {
 }
 
 enum EtapaLead {
-  novo
-  contato
-  proposta
+  orcar
+  enviado
+  aguardando_cliente
+  reuniao
   fechado
   perdido
 }
@@ -507,7 +513,10 @@ model Lead {
   email          String?
   telefone       String?
   origem         String?
-  etapa          EtapaLead @default(novo)
+  cidadeOrigem   String?
+  destino        String?
+  dataViagem     DateTime? @db.Date
+  etapa          EtapaLead @default(orcar)
   clienteId      String?
   valorEstimado  Decimal?  @db.Decimal(12, 2)
   observacoes    String?
@@ -560,4 +569,19 @@ model TarefaCrm {
   cliente Cliente? @relation(fields: [clienteId], references: [id], onDelete: Cascade)
 
   @@map("crm_tarefas")
+}
+
+// Dados da própria agência (registro único, id "agencia"), usados no voucher.
+model Agencia {
+  id           String   @id @default("agencia")
+  nome         String?
+  cnpj         String?
+  telefone     String?
+  email        String?
+  site         String?
+  endereco     String?
+  logoArquivo  String?
+  atualizadoEm DateTime @updatedAt
+
+  @@map("agencia")
 }

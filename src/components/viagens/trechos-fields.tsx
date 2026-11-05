@@ -5,10 +5,12 @@ import { useFieldArray, type UseFormReturn } from "react-hook-form";
 import { ChevronDown, Loader2, PlaneLanding, PlaneTakeoff, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { FormControl, FormField, FormItem, FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { ConexaoInfo } from "@/components/viagens/conexao-info";
 import { useBuscarVoo } from "@/hooks/use-integracoes";
+import { BAGAGEM_TIPOS, type CampoBagagem } from "@/lib/constants";
 import type { TrechoFormValues, ViagemFormValues } from "@/lib/schemas/viagem";
 import { cn } from "@/lib/utils";
 import type { SentidoTrecho } from "@/types/entities";
@@ -27,9 +29,14 @@ const TRECHO_VAZIO = {
   aeronave: "",
   classe: "",
   bagagem: "",
+  localizador: "",
+  bagMochila: 0,
+  bagMao: 0,
+  bagDespachada: 0,
+  bagExtra: 0,
 };
 
-type CampoTrecho = `trechos.${number}.${Exclude<keyof TrechoFormValues, "sentido">}`;
+type CampoTrecho = `trechos.${number}.${Exclude<keyof TrechoFormValues, "sentido" | CampoBagagem>}`;
 
 // Itinerário da viagem, separado em Ida e Volta. Cada voo é um trecho; uma
 // conexão é o voo seguinte no mesmo sentido, saindo de onde o anterior
@@ -58,6 +65,9 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
       origemIata: anterior?.destinoIata ?? "",
       origemAeroporto: anterior?.destinoAeroporto ?? "",
       companhia: anterior?.companhia ?? "",
+      // Cada trecho pode ter o próprio localizador; começa com o do voo
+      // anterior ou, no primeiro, com o da viagem.
+      localizador: anterior?.localizador || form.getValues("localizador") || "",
     });
   }
 
@@ -142,6 +152,13 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
                     placeholder="LA3400"
                     onEnter={() => buscar(index)}
                   />
+                  <Campo
+                    form={form}
+                    name={`trechos.${index}.localizador`}
+                    label="Localizador"
+                    placeholder="ABC123"
+                    className="uppercase"
+                  />
                   <Button
                     type="button"
                     variant="outline"
@@ -193,6 +210,8 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
                   </div>
                 </div>
 
+                <BagagensTrecho form={form} index={index} />
+
                 {aberto && (
                   <div className="grid gap-2 border-t border-border pt-2 sm:grid-cols-2 lg:grid-cols-4">
                     <Campo form={form} name={`trechos.${index}.companhia`} label="Companhia" />
@@ -202,7 +221,7 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
                     <Campo form={form} name={`trechos.${index}.terminalPartida`} label="Terminal de partida" />
                     <Campo form={form} name={`trechos.${index}.terminalChegada`} label="Terminal de chegada" />
                     <Campo form={form} name={`trechos.${index}.classe`} label="Classe" placeholder="Econômica" />
-                    <Campo form={form} name={`trechos.${index}.bagagem`} label="Bagagem" placeholder="1x 23kg" />
+                    <Campo form={form} name={`trechos.${index}.bagagem`} label="Obs. bagagem" placeholder="23kg cada" />
                   </div>
                 )}
               </div>
@@ -239,6 +258,42 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
   );
 }
 
+function BagagensTrecho({ form, index }: { form: UseFormReturn<ViagemFormValues>; index: number }) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-2">
+      {BAGAGEM_TIPOS.map((tipo) => (
+        <FormField
+          key={tipo.campo}
+          control={form.control}
+          name={`trechos.${index}.${tipo.campo}`}
+          render={({ field }) => {
+            const qtd = field.value ?? 0;
+            return (
+              <FormItem className="flex items-center gap-2 space-y-0">
+                <FormControl>
+                  <Checkbox checked={qtd > 0} onCheckedChange={(marcado) => field.onChange(marcado ? 1 : 0)} />
+                </FormControl>
+                <FormLabel className="text-xs font-normal">{tipo.label}</FormLabel>
+                {qtd > 0 && (
+                  <Input
+                    type="number"
+                    min={1}
+                    max={20}
+                    className="h-7 w-14 px-2"
+                    aria-label={`Quantidade de ${tipo.label.toLowerCase()}`}
+                    value={qtd}
+                    onChange={(e) => field.onChange(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                  />
+                )}
+              </FormItem>
+            );
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 function Campo({
   form,
   name,
@@ -247,6 +302,7 @@ function Campo({
   type,
   ariaLabel,
   onEnter,
+  className,
 }: {
   form: UseFormReturn<ViagemFormValues>;
   name: CampoTrecho;
@@ -255,6 +311,7 @@ function Campo({
   type?: string;
   ariaLabel?: string;
   onEnter?: () => void;
+  className?: string;
 }) {
   return (
     <FormField
@@ -267,6 +324,7 @@ function Campo({
             <Input
               type={type}
               placeholder={placeholder}
+              className={className}
               aria-label={ariaLabel ?? label}
               {...field}
               value={field.value ?? ""}

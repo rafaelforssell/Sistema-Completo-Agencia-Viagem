@@ -130,6 +130,11 @@ export interface VooTrecho {
   aeronave?: string;
   classe?: string;
   bagagem?: string;
+  localizador?: string;
+  bagMochila: number;
+  bagMao: number;
+  bagDespachada: number;
+  bagExtra: number;
 }
 
 export interface ViagemResumoCompleto extends Omit<Viagem, "comissao" | "vendas"> {
@@ -415,7 +420,7 @@ export type VendaInput = Omit<
 
 // ---------- CRM ----------
 
-export type EtapaLead = "novo" | "contato" | "proposta" | "fechado" | "perdido";
+export type EtapaLead = "orcar" | "enviado" | "aguardando_cliente" | "reuniao" | "fechado" | "perdido";
 
 export interface Lead extends Timestamps {
   id: ID;
@@ -423,6 +428,9 @@ export interface Lead extends Timestamps {
   email?: string;
   telefone?: string;
   origem?: string;
+  cidadeOrigem?: string;
+  destino?: string;
+  dataViagem?: string;
   etapa: EtapaLead;
   clienteId?: ID;
   valorEstimado?: number;
@@ -531,3 +539,17 @@ export interface PaginationParams {
   ordenarPor?: string;
   ordem?: "asc" | "desc";
 }
+
+// ---------- Agência ----------
+
+export interface Agencia {
+  nome?: string;
+  cnpj?: string;
+  telefone?: string;
+  email?: string;
+  site?: string;
+  endereco?: string;
+  logoUrl?: string;
+}
+
+export type AgenciaInput = Omit<Agencia, "logoUrl">;

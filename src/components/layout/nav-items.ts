@@ -8,6 +8,7 @@ import {
   Percent,
   Plane,
   RefreshCcw,
+  Settings,
   ShoppingBag,
   Users,
   Wallet,
@@ -31,4 +32,5 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/crm", label: "CRM", icon: Kanban },
   { href: "/resumo", label: "Resumo", icon: Activity },
   { href: "/alertas", label: "Alertas", icon: Bell },
+  { href: "/configuracoes", label: "Configurações", icon: Settings },
 ];

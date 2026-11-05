@@ -51,6 +51,16 @@ function LeadCard({ lead, onClick }: { lead: Lead; onClick: () => void }) {
       )}
     >
       <p className="font-medium">{lead.nome}</p>
+      {(lead.destino || lead.dataViagem) && (
+        <p className="text-xs text-muted-foreground">
+          {[
+            [lead.cidadeOrigem, lead.destino].filter(Boolean).join(" → "),
+            lead.dataViagem?.split("-").reverse().join("/"),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
       {lead.valorEstimado !== undefined && lead.valorEstimado > 0 && (
         <p className="text-xs font-medium text-primary">{formatCurrency(lead.valorEstimado)}</p>
       )}

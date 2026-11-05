@@ -28,6 +28,7 @@ import {
   STATUS_VIAGEM_LABEL,
   TIPO_VENDA_LABEL,
   origemPagamentoLabel,
+  resumoBagagens,
 } from "@/lib/constants";
 import { formatCurrency, formatDate, formatHorarioVoo } from "@/lib/format";
 import type { ContaFinanceira, Pagamento, StatusConta, StatusViagem, VooTrecho } from "@/types/entities";
@@ -345,7 +346,13 @@ function GrupoTrechos({
                   {[t.numeroVoo, t.companhia].filter(Boolean).join(" · ") || "Voo"}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {[t.classe, t.bagagem && `Bagagem: ${t.bagagem}`, t.aeronave].filter(Boolean).join(" · ")}
+                  {[
+                    t.localizador && `Localizador ${t.localizador}`,
+                    t.classe,
+                    resumoBagagens(t),
+                    t.bagagem && `Bagagem: ${t.bagagem}`,
+                    t.aeronave,
+                  ].filter(Boolean).join(" · ")}
                 </span>
               </div>
               <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-center gap-3">

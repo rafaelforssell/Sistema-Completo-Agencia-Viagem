@@ -29,6 +29,11 @@ export const trechoSchema = z.object({
   aeronave: textoOpcional,
   classe: textoOpcional,
   bagagem: textoOpcional,
+  localizador: textoOpcional,
+  bagMochila: z.number().int().min(0).max(20),
+  bagMao: z.number().int().min(0).max(20),
+  bagDespachada: z.number().int().min(0).max(20),
+  bagExtra: z.number().int().min(0).max(20),
 });
 
 export type TrechoFormValues = z.infer<typeof trechoSchema>;

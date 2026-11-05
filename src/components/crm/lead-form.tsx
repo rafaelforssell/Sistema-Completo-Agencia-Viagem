@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useForm, type UseFormReturn } from "react-hook-form";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CurrencyInput } from "@/components/ui/currency-input";
@@ -42,7 +42,10 @@ export function LeadForm({ lead, onSubmit, isSubmitting, onCancel }: LeadFormPro
       email: lead?.email ?? "",
       telefone: lead?.telefone ?? "",
       origem: lead?.origem ?? "",
-      etapa: lead?.etapa ?? "novo",
+      cidadeOrigem: lead?.cidadeOrigem ?? "",
+      destino: lead?.destino ?? "",
+      dataViagem: lead?.dataViagem ?? "",
+      etapa: lead?.etapa ?? "orcar",
       clienteId: lead?.clienteId ?? "",
       valorEstimado: lead?.valorEstimado ?? 0,
       observacoes: lead?.observacoes ?? "",
@@ -67,27 +70,19 @@ export function LeadForm({ lead, onSubmit, isSubmitting, onCancel }: LeadFormPro
         />
 
         <div className="grid gap-4 sm:grid-cols-2">
+          <CampoTexto form={form} name="cidadeOrigem" label="Cidade de origem" placeholder="São Paulo" />
+          <CampoTexto form={form} name="destino" label="Destino pretendido" placeholder="Lisboa" />
+          <CampoTexto form={form} name="dataViagem" label="Data da viagem" type="date" />
+          <CampoTexto form={form} name="telefone" label="Telefone" placeholder="(11) 99999-9999" />
+          <CampoTexto form={form} name="email" label="E-mail" type="email" />
           <FormField
             control={form.control}
-            name="email"
+            name="valorEstimado"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>E-mail</FormLabel>
+                <FormLabel>Valor estimado</FormLabel>
                 <FormControl>
-                  <Input type="email" {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="telefone"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Telefone</FormLabel>
-                <FormControl>
-                  <Input placeholder="(11) 99999-9999" {...field} />
+                  <CurrencyInput {...field} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -95,20 +90,22 @@ export function LeadForm({ lead, onSubmit, isSubmitting, onCancel }: LeadFormPro
           />
         </div>
 
+        <FormField
+          control={form.control}
+          name="observacoes"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Observações</FormLabel>
+              <FormControl>
+                <Textarea rows={3} {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
         <div className="grid gap-4 sm:grid-cols-2">
-          <FormField
-            control={form.control}
-            name="origem"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Origem</FormLabel>
-                <FormControl>
-                  <Input placeholder="Indicação, Instagram..." {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <CampoTexto form={form} name="origem" label="Canal" placeholder="Indicação, Instagram..." />
           <FormField
             control={form.control}
             name="etapa"
@@ -137,40 +134,12 @@ export function LeadForm({ lead, onSubmit, isSubmitting, onCancel }: LeadFormPro
 
         <FormField
           control={form.control}
-          name="valorEstimado"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Valor estimado</FormLabel>
-              <FormControl>
-                <CurrencyInput {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
           name="clienteId"
           render={({ field }) => (
             <FormItem>
               <FormLabel>Cliente vinculado (opcional)</FormLabel>
               <FormControl>
                 <ClienteCombobox value={field.value} onChange={(id) => field.onChange(id)} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="observacoes"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Observações</FormLabel>
-              <FormControl>
-                <Textarea rows={3} {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -188,5 +157,35 @@ export function LeadForm({ lead, onSubmit, isSubmitting, onCancel }: LeadFormPro
         </div>
       </form>
     </Form>
+  );
+}
+
+function CampoTexto({
+  form,
+  name,
+  label,
+  placeholder,
+  type,
+}: {
+  form: UseFormReturn<LeadFormValues>;
+  name: "cidadeOrigem" | "destino" | "dataViagem" | "telefone" | "email" | "origem";
+  label: string;
+  placeholder?: string;
+  type?: string;
+}) {
+  return (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>
+            <Input type={type} placeholder={placeholder} {...field} />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
   );
 }
