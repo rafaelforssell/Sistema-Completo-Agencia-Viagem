@@ -4,6 +4,7 @@ import type { Cliente, Pagamento, Prisma, Viagem } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { asyncHandler } from "../../middleware/async-handler";
 import { toNumber } from "../../utils/decimal";
+import { HttpError } from "../../lib/http-error";
 
 const formaPagamentoEnum = z.enum([
   "cartao_credito",
@@ -13,58 +14,62 @@ const formaPagamentoEnum = z.enum([
   "transferencia",
   "dinheiro",
 ]);
-const tipoCartaoEnum = z.enum(["agencia", "cliente", "terceiro"]);
+const recebimentoEnum = z.enum(["agencia", "operadora", "pendente"]);
+type Recebimento = z.infer<typeof recebimentoEnum>;
 
-// Mesmo texto que o frontend monta em origemPagamentoLabel (src/lib/constants.ts)
-// para o campo "fonte" da conta gerada ficar coerente com o que aparece no
-// formulário de pagamento (ex.: "Pix do Cliente" em vez de "Cartão Cliente"
-// quando a forma de pagamento não é cartão).
-const ORIGEM_PREFIXO: Record<z.infer<typeof formaPagamentoEnum>, string> = {
-  cartao_credito: "Cartão",
-  cartao_debito: "Cartão",
+const FORMA_LABEL: Record<z.infer<typeof formaPagamentoEnum>, string> = {
+  cartao_credito: "Cartão de crédito",
+  cartao_debito: "Cartão de débito",
   pix: "Pix",
   boleto: "Boleto",
   transferencia: "Transferência",
   dinheiro: "Dinheiro",
 };
 
-const ORIGEM_SUFIXO: Record<z.infer<typeof tipoCartaoEnum>, string> = {
-  agencia: "da Agência",
-  cliente: "do Cliente",
-  terceiro: "de Terceiro",
+const RECEBIMENTO_LABEL: Record<Recebimento, string> = {
+  agencia: "Recebido pela agência",
+  operadora: "Pago direto à operadora",
+  pendente: "A receber do cliente",
 };
 
-function fonteLabel(forma: z.infer<typeof formaPagamentoEnum>, tipo: z.infer<typeof tipoCartaoEnum>): string {
-  return `${ORIGEM_PREFIXO[forma]} ${ORIGEM_SUFIXO[tipo]}`;
+function fonteLabel(forma: z.infer<typeof formaPagamentoEnum>, recebimento: Recebimento): string {
+  return `${FORMA_LABEL[forma]} · ${RECEBIMENTO_LABEL[recebimento]}`;
 }
 
-const pagamentoBaseSchema = z.object({
-  companhiaAerea: z.string().optional().or(z.literal("")),
-  fornecedor: z.string().min(2),
+const ehCartao = (forma: string) => forma === "cartao_credito" || forma === "cartao_debito";
+
+// Uma "forma" de pagamento (uma linha do formulário).
+const formaSchema = z.object({
   formaPagamento: formaPagamentoEnum,
-  tipoCartao: tipoCartaoEnum,
-  nomeTitularTerceiro: z.string().optional().or(z.literal("")),
+  recebimento: recebimentoEnum,
+  cartaoUtilizado: z.string().optional().or(z.literal("")),
   valor: z.number().positive(),
   parcelas: z.number().int().min(1),
+});
+
+const pagamentoBaseSchema = formaSchema.extend({
+  fornecedor: z.string().min(2),
   dataPagamento: z.string().min(1),
   observacoes: z.string().optional().or(z.literal("")),
 });
 
-export const pagamentoSchema = pagamentoBaseSchema.refine(
-  (data) => data.tipoCartao !== "terceiro" || Boolean(data.nomeTitularTerceiro?.trim()),
-  {
-    message: "Informe o nome do titular do cartão de terceiro.",
-    path: ["nomeTitularTerceiro"],
-  }
-);
+export const pagamentoSchema = pagamentoBaseSchema;
+
+// Um registro com várias formas (ex.: parte no Pix, parte no cartão):
+// cada forma vira um Pagamento.
+export const pagamentoLoteSchema = z.object({
+  fornecedor: z.string().min(2),
+  dataPagamento: z.string().min(1),
+  observacoes: z.string().optional().or(z.literal("")),
+  formas: z.array(formaSchema).min(1),
+});
 
 function toData(input: z.infer<typeof pagamentoSchema>) {
   return {
-    companhiaAerea: input.companhiaAerea || null,
     fornecedor: input.fornecedor,
     formaPagamento: input.formaPagamento,
-    tipoCartao: input.tipoCartao,
-    nomeTitularTerceiro: input.tipoCartao === "terceiro" ? input.nomeTitularTerceiro || null : null,
+    recebimento: input.recebimento,
+    cartaoUtilizado: ehCartao(input.formaPagamento) ? input.cartaoUtilizado?.trim() || null : null,
     valor: input.valor,
     parcelas: input.parcelas,
     dataPagamento: new Date(input.dataPagamento),
@@ -76,11 +81,10 @@ export function serializePagamento(pagamento: Pagamento) {
   return {
     id: pagamento.id,
     viagemId: pagamento.viagemId,
-    companhiaAerea: pagamento.companhiaAerea ?? undefined,
     fornecedor: pagamento.fornecedor,
     formaPagamento: pagamento.formaPagamento,
-    tipoCartao: pagamento.tipoCartao,
-    nomeTitularTerceiro: pagamento.nomeTitularTerceiro ?? undefined,
+    recebimento: pagamento.recebimento,
+    cartaoUtilizado: pagamento.cartaoUtilizado ?? undefined,
     valor: toNumber(pagamento.valor),
     parcelas: pagamento.parcelas,
     dataPagamento: pagamento.dataPagamento.toISOString(),
@@ -90,26 +94,23 @@ export function serializePagamento(pagamento: Pagamento) {
   };
 }
 
-// Todo pagamento (exceto de terceiro, onde não fica claro quem deve a quem)
-// gera automaticamente uma conta vinculada, pra servir de agenda/cronograma
-// em Contas e no Painel:
-// - Cartão Agência: a agência adiantou o valor, o cliente ainda precisa
-//   repassar — conta "a receber" pendente, entra nos totais (contabilizavel).
-// - Cartão Cliente: o cliente já pagou direto, não há dívida — conta criada
-//   só como registro/agenda, com status "pago" (fixo) e fora dos totais
-//   (contabilizavel = false), pra não inflar "a receber" com algo já quitado.
-// O vínculo por pagamentoId (unique + onDelete: Cascade) mantém a conta em
-// sincronia e a remove automaticamente se o pagamento for excluído.
-async function sincronizarContaDoPagamento(pagamento: Pagamento, viagem: Viagem & { cliente: Cliente }) {
-  if (pagamento.tipoCartao === "terceiro") {
-    await prisma.contaFinanceira.deleteMany({ where: { pagamentoId: pagamento.id } });
-    return;
-  }
-
-  const ehAgencia = pagamento.tipoCartao === "agencia";
+// Todo pagamento gera uma conta "a receber" vinculada (agenda em Contas e
+// no Painel). O status vem de "como recebi":
+// - agencia: dinheiro já entrou na agência (Pix, dinheiro, cartão...) —
+//   "pago" e entra nos totais.
+// - operadora: cliente pagou direto à operadora — "pago", mas fora dos
+//   totais (não passou pelo caixa da agência).
+// - pendente: ainda falta o cliente pagar — "pendente", entra nos totais.
+// O vínculo por pagamentoId (unique + onDelete: Cascade) remove a conta junto
+// com o pagamento.
+async function sincronizarContaDoPagamento(
+  pagamento: Pagamento,
+  viagem: Viagem & { cliente: Cliente },
+  recebimentoAnterior?: Recebimento
+) {
   const parcelasTexto = pagamento.parcelas > 1 ? ` — ${pagamento.parcelas}x` : "";
   const descricao = `Pagamento a ${pagamento.fornecedor} (${viagem.destino})${parcelasTexto}`;
-  const fonte = fonteLabel(pagamento.formaPagamento, pagamento.tipoCartao);
+  const pendente = pagamento.recebimento === "pendente";
 
   const dadosComuns = {
     descricao,
@@ -117,9 +118,17 @@ async function sincronizarContaDoPagamento(pagamento: Pagamento, viagem: Viagem 
     clienteId: viagem.clienteId,
     valor: pagamento.valor,
     vencimento: pagamento.dataPagamento,
-    fonte,
-    contabilizavel: ehAgencia,
+    fonte: fonteLabel(pagamento.formaPagamento, pagamento.recebimento),
+    contabilizavel: pagamento.recebimento !== "operadora",
   };
+
+  // "pendente" só reseta o status quando o admin acabou de mudar para
+  // pendente — se ele já deu baixa manual na conta, não desfazemos.
+  const update: Prisma.ContaFinanceiraUpdateInput = !pendente
+    ? { ...dadosComuns, status: "pago" }
+    : recebimentoAnterior && recebimentoAnterior !== "pendente"
+      ? { ...dadosComuns, status: "pendente" }
+      : dadosComuns;
 
   await prisma.contaFinanceira.upsert({
     where: { pagamentoId: pagamento.id },
@@ -128,13 +137,10 @@ async function sincronizarContaDoPagamento(pagamento: Pagamento, viagem: Viagem 
       origem: "cliente",
       viagemId: viagem.id,
       pagamentoId: pagamento.id,
-      status: ehAgencia ? "pendente" : "pago",
+      status: pendente ? "pendente" : "pago",
       ...dadosComuns,
     },
-    // Status do "Cartão Cliente" é sempre "pago" (nada a cobrar); do
-    // "Cartão Agência" fica como o admin deixou (evita resetar pra
-    // "pendente" um pagamento que ele já marcou como pago manualmente).
-    update: ehAgencia ? dadosComuns : { ...dadosComuns, status: "pago" },
+    update,
   });
 }
 
@@ -144,13 +150,17 @@ pagamentosRouter.put(
   "/:id",
   asyncHandler(async (req, res) => {
     const input = pagamentoBaseSchema.partial().parse(req.body);
+    const anterior = await prisma.pagamento.findUnique({ where: { id: req.params.id } });
+    if (!anterior) throw HttpError.notFound("Pagamento não encontrado.");
+
     const data: Prisma.PagamentoUpdateInput = {};
-    if (input.companhiaAerea !== undefined) data.companhiaAerea = input.companhiaAerea || null;
     if (input.fornecedor !== undefined) data.fornecedor = input.fornecedor;
     if (input.formaPagamento !== undefined) data.formaPagamento = input.formaPagamento;
-    if (input.tipoCartao !== undefined) data.tipoCartao = input.tipoCartao;
-    if (input.nomeTitularTerceiro !== undefined) {
-      data.nomeTitularTerceiro = input.tipoCartao === "terceiro" ? input.nomeTitularTerceiro || null : null;
+    if (input.recebimento !== undefined) data.recebimento = input.recebimento;
+    if (input.cartaoUtilizado !== undefined || input.formaPagamento !== undefined) {
+      const forma = input.formaPagamento ?? anterior.formaPagamento;
+      const cartao = input.cartaoUtilizado !== undefined ? input.cartaoUtilizado : anterior.cartaoUtilizado;
+      data.cartaoUtilizado = ehCartao(forma) ? cartao?.trim() || null : null;
     }
     if (input.valor !== undefined) data.valor = input.valor;
     if (input.parcelas !== undefined) data.parcelas = input.parcelas;
@@ -162,7 +172,7 @@ pagamentosRouter.put(
       data,
       include: { viagem: { include: { cliente: true } } },
     });
-    await sincronizarContaDoPagamento(pagamento, pagamento.viagem);
+    await sincronizarContaDoPagamento(pagamento, pagamento.viagem, anterior.recebimento);
     res.json(serializePagamento(pagamento));
   })
 );

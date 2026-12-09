@@ -1,5 +1,6 @@
 "use client";
 
+import { detalheItemVenda } from "@/lib/venda-item";
 import { useState } from "react";
 import { Pencil, Plus, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,9 @@ export function VendaTab({ viagem }: { viagem: Viagem }) {
                   <span>
                     <span className="font-medium">{TIPO_VENDA_LABEL[item.tipo]}</span>
                     {item.descricao && <span className="text-muted-foreground"> · {item.descricao}</span>}
+                {detalheItemVenda(item, { comComissao: true }) && (
+                <span className="block text-xs text-muted-foreground">{detalheItemVenda(item, { comComissao: true })}</span>
+              )}
                     {item.foraDoTotal && <span className="text-xs text-muted-foreground"> (incluso, fora do total)</span>}
                   </span>
                   <span className={item.foraDoTotal ? "text-muted-foreground line-through" : undefined}>

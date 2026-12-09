@@ -62,6 +62,11 @@ export function VendaForm({ venda, padrao, onSubmit, isSubmitting, onCancel }: V
         dataAluguel: item.dataAluguel?.slice(0, 10) ?? "",
         seguroCompleto: item.seguroCompleto ?? false,
         foraDoTotal: item.foraDoTotal ?? false,
+        comissao: item.comissao ?? 0,
+        nome: item.nome ?? "",
+        dataInicio: item.dataInicio?.slice(0, 10) ?? "",
+        dataFim: item.dataFim?.slice(0, 10) ?? "",
+        regimeAlimentacao: item.regimeAlimentacao ?? "",
       })) ?? [],
     },
   });

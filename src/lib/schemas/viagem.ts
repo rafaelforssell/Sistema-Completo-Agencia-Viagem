@@ -15,6 +15,7 @@ export type PassageiroFormValues = z.infer<typeof passageiroSchema>;
 
 export const trechoSchema = z.object({
   sentido: z.enum(["ida", "volta"]),
+  segmento: z.number().int().min(1),
   numeroVoo: textoOpcional,
   companhia: textoOpcional,
   origemIata: textoOpcional,
@@ -45,6 +46,7 @@ const viagemCampos = {
   dataVolta: z.string().min(1, "Informe a data de volta."),
   companhiaAerea: textoOpcional,
   localizador: textoOpcional,
+  tipoViagem: z.enum(["ida", "ida_volta", "multidestino"]),
   status: z.enum(["orcamento", "confirmada", "em_andamento", "concluida", "cancelada"]),
   observacoes: textoOpcional,
   trechos: z.array(trechoSchema),

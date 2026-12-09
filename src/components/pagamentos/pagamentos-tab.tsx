@@ -10,11 +10,11 @@ import { StatusBadge } from "@/components/common/status-badge";
 import { PagamentoForm } from "@/components/pagamentos/pagamento-form";
 import {
   useAtualizarPagamento,
-  useCriarPagamento,
+  useCriarPagamentosLote,
   usePagamentosPorViagem,
   useRemoverPagamento,
 } from "@/hooks/use-pagamentos";
-import { FORMA_PAGAMENTO_LABEL, origemPagamentoLabel } from "@/lib/constants";
+import { FORMA_PAGAMENTO_LABEL, RECEBIMENTO_LABEL, RECEBIMENTO_TONE } from "@/lib/constants";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { Pagamento } from "@/types/entities";
 
@@ -24,7 +24,7 @@ export function PagamentosTab({ viagemId }: { viagemId: string }) {
   const [removendo, setRemovendo] = useState<Pagamento | null>(null);
 
   const { data: pagamentos, isLoading } = usePagamentosPorViagem(viagemId);
-  const criar = useCriarPagamento(viagemId);
+  const criar = useCriarPagamentosLote(viagemId);
   const atualizar = useAtualizarPagamento(viagemId);
   const remover = useRemoverPagamento(viagemId);
 
@@ -55,13 +55,13 @@ export function PagamentosTab({ viagemId }: { viagemId: string }) {
                 <p className="truncate text-xs text-muted-foreground">
                   {FORMA_PAGAMENTO_LABEL[pagamento.formaPagamento]} · {pagamento.parcelas}x ·{" "}
                   {formatDate(pagamento.dataPagamento)}
-                  {pagamento.companhiaAerea ? ` · ${pagamento.companhiaAerea}` : ""}
+                  {pagamento.cartaoUtilizado ? ` · ${pagamento.cartaoUtilizado}` : ""}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <StatusBadge
-                  tone={pagamento.tipoCartao === "agencia" ? "info" : pagamento.tipoCartao === "cliente" ? "success" : "warning"}
-                  label={origemPagamentoLabel(pagamento.formaPagamento, pagamento.tipoCartao)}
+                  tone={RECEBIMENTO_TONE[pagamento.recebimento]}
+                  label={RECEBIMENTO_LABEL[pagamento.recebimento]}
                 />
                 <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setEditando(pagamento); setFormOpen(true); }}>
                   <Pencil className="h-4 w-4" />
@@ -81,7 +81,7 @@ export function PagamentosTab({ viagemId }: { viagemId: string }) {
       )}
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editando ? "Editar pagamento" : "Registrar pagamento"}</DialogTitle>
           </DialogHeader>
@@ -89,11 +89,11 @@ export function PagamentosTab({ viagemId }: { viagemId: string }) {
             pagamento={editando ?? undefined}
             isSubmitting={criar.isPending || atualizar.isPending}
             onCancel={() => setFormOpen(false)}
-            onSubmit={(values) => {
+            onSubmit={({ formas, ...comum }) => {
               if (editando) {
-                atualizar.mutate({ id: editando.id, input: values }, { onSuccess: () => setFormOpen(false) });
+                atualizar.mutate({ id: editando.id, input: { ...comum, ...formas[0] } }, { onSuccess: () => setFormOpen(false) });
               } else {
-                criar.mutate(values, { onSuccess: () => setFormOpen(false) });
+                criar.mutate({ ...comum, formas }, { onSuccess: () => setFormOpen(false) });
               }
             }}
           />

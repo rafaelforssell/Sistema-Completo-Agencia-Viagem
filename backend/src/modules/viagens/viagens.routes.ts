@@ -10,7 +10,13 @@ import { serializeCliente } from "../clientes/clientes.routes";
 import { serializeAnexo } from "../anexos/anexos.routes";
 import { serializeComissao } from "../comissoes/comissoes.routes";
 import { serializeConta } from "../contas/contas.routes";
-import { serializePagamento, pagamentoSchema, sincronizarContaDoPagamento } from "../pagamentos/pagamentos.routes";
+import {
+  serializePagamento,
+  pagamentoSchema,
+  pagamentoLoteSchema,
+  pagamentoToData,
+  sincronizarContaDoPagamento,
+} from "../pagamentos/pagamentos.routes";
 import {
   serializeReembolso,
   reembolsoSchema,
@@ -21,6 +27,7 @@ import {
   gerarNumeroPedido,
   numeroPedidoExtraSchema,
   serializeVenda,
+  recalcularComissaoDaViagem,
   toItemData,
   vendaItemSchema,
 } from "../vendas/vendas.routes";
@@ -38,6 +45,8 @@ const textoOpcional = z.string().optional().or(z.literal(""));
 
 const trechoSchema = z.object({
   sentido: z.enum(["ida", "volta"]),
+  // Grupo do itinerário: 1 = ida, 2 = volta; no multidestino, Trecho 1..N.
+  segmento: z.number().int().min(1).max(50).optional(),
   numeroVoo: textoOpcional,
   companhia: textoOpcional,
   origemIata: textoOpcional,
@@ -73,6 +82,7 @@ const viagemBaseSchema = z.object({
   dataVolta: z.string().min(1),
   companhiaAerea: textoOpcional,
   localizador: textoOpcional,
+  tipoViagem: z.enum(["ida", "ida_volta", "multidestino"]).optional(),
   status: z.enum(["orcamento", "confirmada", "em_andamento", "concluida", "cancelada"]),
   observacoes: textoOpcional,
   trechos: z.array(trechoSchema).optional(),
@@ -106,6 +116,7 @@ function trechosToData(trechos: z.infer<typeof trechoSchema>[]) {
   return trechos.map((t, ordem) => ({
     ordem,
     sentido: t.sentido,
+    segmento: t.segmento ?? (t.sentido === "volta" ? 2 : 1),
     numeroVoo: t.numeroVoo?.trim().toUpperCase() || null,
     companhia: t.companhia || null,
     origemIata: t.origemIata?.trim().toUpperCase() || null,
@@ -142,6 +153,7 @@ function toData(input: z.infer<typeof viagemSchema>) {
     dataVolta: new Date(input.dataVolta),
     companhiaAerea: input.companhiaAerea || null,
     localizador: input.localizador?.trim().toUpperCase() || null,
+    tipoViagem: input.tipoViagem ?? "ida_volta",
     status: input.status,
     observacoes: input.observacoes || null,
   };
@@ -156,6 +168,7 @@ export function serializeViagem(viagem: Viagem) {
     dataVolta: viagem.dataVolta.toISOString(),
     companhiaAerea: viagem.companhiaAerea ?? undefined,
     localizador: viagem.localizador ?? undefined,
+    tipoViagem: viagem.tipoViagem,
     status: viagem.status,
     observacoes: viagem.observacoes ?? undefined,
     criadoEm: viagem.criadoEm.toISOString(),
@@ -168,6 +181,7 @@ export function serializeTrecho(trecho: VooTrecho) {
     id: trecho.id,
     ordem: trecho.ordem,
     sentido: trecho.sentido,
+    segmento: trecho.segmento,
     numeroVoo: trecho.numeroVoo ?? undefined,
     companhia: trecho.companhia ?? undefined,
     origemIata: trecho.origemIata ?? undefined,
@@ -300,6 +314,7 @@ viagensRouter.post(
             itens: { create: input.venda.itens.map(toItemData) },
           },
         });
+        await recalcularComissaoDaViagem(tx, criada.id);
 
         return criada;
       },
@@ -321,6 +336,7 @@ viagensRouter.put(
     if (input.dataVolta !== undefined) data.dataVolta = new Date(input.dataVolta);
     if (input.companhiaAerea !== undefined) data.companhiaAerea = input.companhiaAerea || null;
     if (input.localizador !== undefined) data.localizador = input.localizador?.trim().toUpperCase() || null;
+    if (input.tipoViagem !== undefined) data.tipoViagem = input.tipoViagem;
     if (input.status !== undefined) data.status = input.status;
     if (input.observacoes !== undefined) data.observacoes = input.observacoes || null;
     if (input.trechos !== undefined) {
@@ -353,6 +369,9 @@ viagensRouter.put(
             data: { status: statusVendaDaViagem(input.status) },
           });
         }
+        // Se os itens das vendas têm comissão, ela prevalece sobre o valor
+        // digitado na viagem.
+        await recalcularComissaoDaViagem(tx, atualizada.id);
 
         return atualizada;
       },
@@ -458,21 +477,41 @@ viagensRouter.post(
     if (!viagem) throw HttpError.notFound("Viagem não encontrada.");
 
     const pagamento = await prisma.pagamento.create({
-      data: {
-        viagemId: req.params.viagemId,
-        companhiaAerea: input.companhiaAerea || null,
-        fornecedor: input.fornecedor,
-        formaPagamento: input.formaPagamento,
-        tipoCartao: input.tipoCartao,
-        nomeTitularTerceiro: input.tipoCartao === "terceiro" ? input.nomeTitularTerceiro || null : null,
-        valor: input.valor,
-        parcelas: input.parcelas,
-        dataPagamento: new Date(input.dataPagamento),
-        observacoes: input.observacoes || null,
-      },
+      data: { viagemId: req.params.viagemId, ...pagamentoToData(input) },
     });
     await sincronizarContaDoPagamento(pagamento, viagem);
     res.status(201).json(serializePagamento(pagamento));
+  })
+);
+
+// Várias formas num registro (ex.: parte no Pix, parte no cartão).
+viagensRouter.post(
+  "/:viagemId/pagamentos/lote",
+  asyncHandler(async (req, res) => {
+    const input = pagamentoLoteSchema.parse(req.body);
+    const viagem = await prisma.viagem.findUnique({
+      where: { id: req.params.viagemId },
+      include: { cliente: true },
+    });
+    if (!viagem) throw HttpError.notFound("Viagem não encontrada.");
+
+    const pagamentos = await prisma.$transaction(
+      input.formas.map((forma) =>
+        prisma.pagamento.create({
+          data: {
+            viagemId: viagem.id,
+            ...pagamentoToData({
+              ...forma,
+              fornecedor: input.fornecedor,
+              dataPagamento: input.dataPagamento,
+              observacoes: input.observacoes,
+            }),
+          },
+        })
+      )
+    );
+    for (const pagamento of pagamentos) await sincronizarContaDoPagamento(pagamento, viagem);
+    res.status(201).json(pagamentos.map(serializePagamento));
   })
 );
 
@@ -506,7 +545,15 @@ viagensRouter.post(
   asyncHandler(async (req, res) => {
     const viagem = await prisma.viagem.findUnique({
       where: { id: req.params.id },
-      include: { cliente: true, passageiros: true, pagamentos: true, trechos: true },
+      include: {
+        cliente: true,
+        passageiros: { orderBy: { criadoEm: "asc" } },
+        trechos: true,
+        vendas: {
+          orderBy: { criadoEm: "asc" },
+          include: { numeroPedidoExtras: true, itens: { include: { fornecedor: true } } },
+        },
+      },
     });
     if (!viagem) throw HttpError.notFound("Viagem não encontrada.");
 

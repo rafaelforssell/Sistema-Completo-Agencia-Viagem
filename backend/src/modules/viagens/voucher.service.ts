@@ -1,17 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
-import type { Agencia, Cliente, Pagamento, Passageiro, Viagem, VooTrecho } from "@prisma/client";
+import type {
+  Agencia,
+  Cliente,
+  Fornecedor,
+  NumeroPedidoExtra,
+  Passageiro,
+  TipoVenda,
+  Venda,
+  VendaItem,
+  Viagem,
+  VooTrecho,
+} from "@prisma/client";
 import { env } from "../../env";
-import { FORMA_PAGAMENTO_LABEL } from "../../utils/labels";
 import { caminhoLogo } from "../agencia/agencia.routes";
 
 type ViagemComRelacoes = Viagem & {
   cliente: Cliente;
   passageiros: Passageiro[];
-  pagamentos: Pagamento[];
   trechos: VooTrecho[];
+  vendas: (Venda & {
+    numeroPedidoExtras: NumeroPedidoExtra[];
+    itens: (VendaItem & { fornecedor: Fornecedor | null })[];
+  })[];
 };
+
+type ItemVoucher = VendaItem & { fornecedor: Fornecedor | null };
 
 const COR = {
   primaria: "#134e4a",
@@ -53,9 +68,27 @@ function formatHorario(date: Date | null | undefined): string {
     .replace(",", "");
 }
 
-function formatCurrency(value: unknown): string {
-  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value));
+function noites(inicio: Date | null, fim: Date | null) {
+  if (!inicio || !fim) return null;
+  const n = Math.round((fim.getTime() - inicio.getTime()) / 86_400_000);
+  return n > 0 ? `${n} ${n === 1 ? "noite" : "noites"}` : null;
 }
+
+function periodo(inicio: Date | null, fim: Date | null, rotuloInicio?: string, rotuloFim?: string) {
+  if (inicio && fim) {
+    return rotuloInicio
+      ? `${rotuloInicio} ${formatDate(inicio)} · ${rotuloFim} ${formatDate(fim)}`
+      : `${formatDate(inicio)} – ${formatDate(fim)}`;
+  }
+  if (inicio) return rotuloInicio ? `${rotuloInicio} ${formatDate(inicio)}` : formatDate(inicio);
+  return null;
+}
+
+// As fontes padrão do PDF não têm "→": troca por "›" pra não sair "!'".
+const semSeta = (texto: string) => texto.replace(/\s*(→|->)\s*/g, " › ");
+
+const normalizar = (texto: string | null | undefined) =>
+  (texto ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
 
 function formatEspera(minutos: number) {
   const h = Math.floor(minutos / 60);
@@ -146,8 +179,10 @@ export async function generateVoucherPdf(viagem: ViagemComRelacoes, agencia: Age
   }
   y += alturaDestaque;
 
-  function secao(titulo: string) {
-    garantir(40);
+  // `proximo`: altura do primeiro bloco, pra o título não ficar sozinho no
+  // fim da página.
+  function secao(titulo: string, proximo = 60) {
+    garantir(40 + proximo);
     y += 16;
     doc.font("Helvetica-Bold").fontSize(9).fillColor(COR.primaria).text(titulo.toUpperCase(), MARGEM, y, {
       characterSpacing: 1.5,
@@ -157,30 +192,33 @@ export async function generateVoucherPdf(viagem: ViagemComRelacoes, agencia: Age
     y += 10;
   }
 
-  // ---------- Voos ----------
+  // ---------- Aéreo ----------
+  // Agrupado por segmento: Ida/Volta ou, no multidestino, Trecho 1..N.
+  // Dentro de cada grupo, os voos intermediários aparecem como conexões.
   const trechos = [...viagem.trechos].sort((a, b) => a.ordem - b.ordem);
   if (trechos.length > 0) {
-    secao("Voos");
-    for (const sentido of ["ida", "volta"] as const) {
-      const doSentido = trechos.filter((t) => t.sentido === sentido);
-      if (doSentido.length === 0) continue;
-      const conexoes = doSentido.length - 1;
+    secao("Aéreo", 110);
+    const segmentos = [...new Set(trechos.map((t) => t.segmento))].sort((a, b) => a - b);
+    const multidestino = viagem.tipoViagem === "multidestino" || segmentos.length > 2;
+    for (const segmento of segmentos) {
+      const doGrupo = trechos.filter((t) => t.segmento === segmento);
+      const conexoes = doGrupo.length - 1;
+      const rota = [doGrupo[0].origemIata, ...doGrupo.map((t) => t.destinoIata)].map((p) => p || "?").join(" › ");
+      const titulo = multidestino ? `TRECHO ${segmento} · ${rota}` : segmento === 1 ? "IDA" : "VOLTA";
       garantir(100);
       doc
         .font("Helvetica-Bold")
         .fontSize(9)
         .fillColor(COR.mudo)
         .text(
-          `${sentido === "ida" ? "IDA" : "VOLTA"} · ${
-            conexoes === 0 ? "sem conexão" : `${conexoes} ${conexoes === 1 ? "conexão" : "conexões"}`
-          }`,
+          `${titulo} · ${conexoes === 0 ? "voo direto" : `${conexoes} ${conexoes === 1 ? "conexão" : "conexões"}`}`,
           MARGEM,
           y
         );
       y += 14;
 
-      doSentido.forEach((t, i) => {
-        const anterior = doSentido[i - 1];
+      doGrupo.forEach((t, i) => {
+        const anterior = doGrupo[i - 1];
         if (anterior) {
           garantir(22 + 76);
           const espera =
@@ -315,10 +353,143 @@ export async function generateVoucherPdf(viagem: ViagemComRelacoes, agencia: Age
     if (total) linha(total, true);
   }
 
+  // ---------- Serviços vendidos (sem valores) ----------
+  const itens: ItemVoucher[] = viagem.vendas
+    .filter((v) => v.status !== "cancelada")
+    .flatMap((v) => v.itens);
+  const doTipo = (...tipos: TipoVenda[]) => itens.filter((i) => tipos.includes(i.tipo));
+
+  // Cartão de um serviço: título, linha de detalhes e observação (quebra
+  // linha se for longa).
+  function cartaoServico(titulo: string, detalhes: (string | null | undefined)[], observacao?: string | null) {
+    const linhaDetalhe = detalhes.filter(Boolean).join(" · ");
+    doc.font("Helvetica").fontSize(8.5);
+    const alturaObs = observacao ? doc.heightOfString(observacao, { width: CONTEUDO - 28 }) + 4 : 0;
+    const altura = 18 + (linhaDetalhe ? 14 : 0) + alturaObs + 10;
+    garantir(altura + 6);
+    doc.roundedRect(MARGEM, y, CONTEUDO, altura, 6).lineWidth(1).strokeColor(COR.linha).stroke();
+    doc.rect(MARGEM, y + 6, 3, altura - 12).fill(COR.secundaria);
+    let cy = y + 9;
+    doc.font("Helvetica-Bold").fontSize(10.5).fillColor(COR.texto).text(semSeta(titulo), MARGEM + 14, cy, {
+      width: CONTEUDO - 28,
+      lineBreak: false,
+      ellipsis: true,
+    });
+    cy += 16;
+    if (linhaDetalhe) {
+      doc.font("Helvetica").fontSize(8.5).fillColor(COR.mudo).text(linhaDetalhe, MARGEM + 14, cy, {
+        width: CONTEUDO - 28,
+        lineBreak: false,
+        ellipsis: true,
+      });
+      cy += 14;
+    }
+    if (observacao) {
+      doc.font("Helvetica").fontSize(8.5).fillColor(COR.texto).text(observacao, MARGEM + 14, cy, { width: CONTEUDO - 28 });
+    }
+    y += altura + 6;
+  }
+
+  const nomeDoItem = (item: ItemVoucher, padrao: string) => item.nome || item.fornecedor?.nome || padrao;
+  const fornecedorSeDiferente = (item: ItemVoucher) =>
+    item.nome && item.fornecedor?.nome && item.fornecedor.nome !== item.nome ? item.fornecedor.nome : null;
+
+  // ---------- Hotéis ----------
+  const hoteis = doTipo("hotel");
+  if (hoteis.length > 0) {
+    secao(hoteis.length > 1 ? "Hotéis" : "Hotel");
+    for (const h of hoteis) {
+      cartaoServico(
+        nomeDoItem(h, "Hotel"),
+        [
+          periodo(h.dataInicio, h.dataFim, "Check-in", "Check-out"),
+          noites(h.dataInicio, h.dataFim),
+          h.regimeAlimentacao && `Regime: ${h.regimeAlimentacao}`,
+          fornecedorSeDiferente(h),
+        ],
+        h.descricao
+      );
+    }
+  }
+
+  // ---------- Localizadores ----------
+  const localizadores: string[][] = [];
+  if (viagem.localizador) localizadores.push(["Reserva da viagem", viagem.localizador]);
+  const porLocalizador = new Map<string, VooTrecho[]>();
+  for (const t of trechos) {
+    if (!t.localizador || t.localizador === viagem.localizador) continue;
+    porLocalizador.set(t.localizador, [...(porLocalizador.get(t.localizador) ?? []), t]);
+  }
+  for (const [codigo, voos] of porLocalizador) {
+    const cia = voos.find((v) => v.companhia)?.companhia;
+    const numeros = voos.map((v) => v.numeroVoo).filter(Boolean).join(", ");
+    localizadores.push([`Aéreo${cia ? ` · ${cia}` : ""}${numeros ? ` (${numeros})` : ""}`, codigo]);
+  }
+  for (const venda of viagem.vendas.filter((v) => v.status !== "cancelada")) {
+    for (const extra of venda.numeroPedidoExtras) {
+      localizadores.push([extra.descricao || "Referência", extra.numero]);
+    }
+  }
+  if (localizadores.length > 0) {
+    secao("Localizadores");
+    tabela(
+      [
+        { titulo: "Referente a", largura: CONTEUDO * 0.62 },
+        { titulo: "Código", largura: CONTEUDO * 0.38 },
+      ],
+      localizadores
+    );
+  }
+
+  // ---------- Transfer, passeios, seguro, carro, outros ----------
+  const servicos: { titulo: string; tipos: TipoVenda[]; padrao: string; detalhes: (i: ItemVoucher) => (string | null)[] }[] = [
+    { titulo: "Transfer", tipos: ["transfer"], padrao: "Transfer", detalhes: (i) => [periodo(i.dataInicio, i.dataFim, "Ida", "Volta"), fornecedorSeDiferente(i)] },
+    { titulo: "Passeios", tipos: ["passeio"], padrao: "Passeio", detalhes: (i) => [periodo(i.dataInicio, i.dataFim), fornecedorSeDiferente(i)] },
+    {
+      titulo: "Seguro viagem",
+      tipos: ["seguro"],
+      padrao: "Seguro viagem",
+      detalhes: (i) => [i.dataInicio ? `Vigência ${periodo(i.dataInicio, i.dataFim)}` : null, fornecedorSeDiferente(i)],
+    },
+    {
+      titulo: "Aluguel de carro",
+      tipos: ["aluguel_carro"],
+      padrao: "Aluguel de carro",
+      detalhes: (i) => [
+        i.dataAluguel ? `Retirada ${formatDate(i.dataAluguel)}` : null,
+        i.seguroCompleto === null ? null : i.seguroCompleto ? "Seguro completo" : "Sem seguro completo",
+      ],
+    },
+    {
+      titulo: "Outros serviços",
+      tipos: ["cruzeiro", "ingressos", "outro"],
+      padrao: "Serviço",
+      detalhes: (i) => [periodo(i.dataInicio, i.dataFim), fornecedorSeDiferente(i)],
+    },
+  ];
+  for (const servico of servicos) {
+    const doServico = doTipo(...servico.tipos);
+    if (doServico.length === 0) continue;
+    secao(servico.titulo);
+    for (const item of doServico) cartaoServico(nomeDoItem(item, servico.padrao), servico.detalhes(item), item.descricao);
+  }
+
   // ---------- Passageiros ----------
+  // O titular normalmente já está na lista de passageiros (marcado como
+  // "Titular" ao criar a viagem); só entra pelo cadastro do cliente quando
+  // não está — evita o nome repetido.
   secao("Passageiros");
+  const cpfDe = (cpf: string | null | undefined) => (cpf ?? "").replace(/\D/g, "");
+  const titularNaLista = viagem.passageiros.some(
+    (p) =>
+      normalizar(p.parentesco) === "titular" ||
+      (cpfDe(p.cpf) && cpfDe(p.cpf) === cpfDe(viagem.cliente.cpf)) ||
+      normalizar(p.nome) === normalizar(viagem.cliente.nome)
+  );
   const passageiros = [
-    { nome: viagem.cliente.nome, documento: viagem.cliente.cpf ? `CPF ${viagem.cliente.cpf}` : "", bilhete: "" },
+    ...(titularNaLista
+      ? []
+      : [{ nome: viagem.cliente.nome, documento: viagem.cliente.cpf ? `CPF ${viagem.cliente.cpf}` : "", bilhete: "" }]),
     ...viagem.passageiros.map((p) => ({
       nome: p.nome,
       documento: p.numeroPassaporte ? `Passaporte ${p.numeroPassaporte}` : p.cpf ? `CPF ${p.cpf}` : p.rg ? `RG ${p.rg}` : "",
@@ -333,26 +504,6 @@ export async function generateVoucherPdf(viagem: ViagemComRelacoes, agencia: Age
     ],
     passageiros.map((p) => [p.nome, p.documento || "—", p.bilhete || "—"])
   );
-
-  // ---------- Pagamento ----------
-  if (viagem.pagamentos.length > 0) {
-    secao("Pagamento");
-    const pagamentos = [...viagem.pagamentos].sort((a, b) => a.dataPagamento.getTime() - b.dataPagamento.getTime());
-    const total = pagamentos.reduce((soma, p) => soma + Number(p.valor), 0);
-    tabela(
-      [
-        { titulo: "Data", largura: CONTEUDO * 0.2 },
-        { titulo: "Forma", largura: CONTEUDO * 0.5 },
-        { titulo: "Valor", largura: CONTEUDO * 0.3, align: "right" },
-      ],
-      pagamentos.map((p) => [
-        formatDate(p.dataPagamento),
-        `${FORMA_PAGAMENTO_LABEL[p.formaPagamento]}${p.parcelas > 1 ? ` ${p.parcelas}x` : ""}`,
-        formatCurrency(p.valor),
-      ]),
-      ["Total", "", formatCurrency(total)]
-    );
-  }
 
   // ---------- Observações ----------
   if (viagem.observacoes) {

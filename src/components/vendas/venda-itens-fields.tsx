@@ -9,7 +9,9 @@ import { CurrencyInput } from "@/components/ui/currency-input";
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { FornecedorCombobox } from "@/components/fornecedores/fornecedor-combobox";
-import { TIPO_VENDA_OPTIONS } from "@/lib/constants";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { REGIME_ALIMENTACAO_OPTIONS, TIPO_VENDA_OPTIONS } from "@/lib/constants";
+import type { TipoVenda } from "@/types/entities";
 import { formatCurrency } from "@/lib/format";
 import type { VendaItemFormValues } from "@/lib/schemas/venda";
 
@@ -28,6 +30,18 @@ export interface VendaItensShape {
 export function somarItens(itens: Pick<VendaItemFormValues, "valor" | "foraDoTotal">[] | undefined) {
   return (itens ?? []).reduce((soma, item) => (item?.foraDoTotal ? soma : soma + (Number(item?.valor) || 0)), 0);
 }
+
+export function somarComissoes(itens: Pick<VendaItemFormValues, "comissao">[] | undefined) {
+  return (itens ?? []).reduce((soma, item) => soma + (Number(item?.comissao) || 0), 0);
+}
+
+// Tipos que têm nome próprio e período (check-in/out, vigência, data do passeio).
+const COM_PERIODO: Partial<Record<TipoVenda, { nome: string; inicio: string; fim: string; placeholder: string }>> = {
+  hotel: { nome: "Nome do hotel", inicio: "Check-in", fim: "Check-out", placeholder: "Ex.: Hotel Avenida Palace" },
+  passeio: { nome: "Passeio", inicio: "Data", fim: "Até (opcional)", placeholder: "Ex.: City tour Lisboa" },
+  transfer: { nome: "Transfer", inicio: "Data", fim: "Volta (opcional)", placeholder: "Ex.: Aeroporto → hotel" },
+  seguro: { nome: "Seguro / plano", inicio: "Início da vigência", fim: "Fim da vigência", placeholder: "Ex.: Assist Card 60" },
+};
 
 export function VendaItensFields({
   form,
@@ -65,6 +79,11 @@ export function VendaItensFields({
                 dataAluguel: "",
                 seguroCompleto: false,
                 foraDoTotal: false,
+                comissao: 0,
+                nome: "",
+                dataInicio: "",
+                dataFim: "",
+                regimeAlimentacao: "",
               })
             }
           >
@@ -80,6 +99,7 @@ export function VendaItensFields({
       <div className="space-y-3">
         {itensArray.fields.map((item, index) => {
           const tipoItem = form.watch(`itens.${index}.tipo`);
+          const periodo = COM_PERIODO[tipoItem];
           return (
             <div key={item.id} className="space-y-3 rounded-lg border border-border p-3">
               <div className="flex items-start justify-between gap-2">
@@ -116,7 +136,77 @@ export function VendaItensFields({
 
               {/* Fornecedor, valor e descrição na mesma linha em telas grandes,
                   pra lista de itens não crescer tanto. */}
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,2fr)]">
+              {periodo && (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <FormField
+                    control={form.control}
+                    name={`itens.${index}.nome`}
+                    render={({ field }) => (
+                      <FormItem className="sm:col-span-2">
+                        <FormLabel className="text-xs">{periodo.nome}</FormLabel>
+                        <FormControl>
+                          <Input placeholder={periodo.placeholder} {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name={`itens.${index}.dataInicio`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-xs">{periodo.inicio}</FormLabel>
+                        <FormControl>
+                          <Input type="date" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name={`itens.${index}.dataFim`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-xs">{periodo.fim}</FormLabel>
+                        <FormControl>
+                          <Input type="date" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  {tipoItem === "hotel" && (
+                    <FormField
+                      control={form.control}
+                      name={`itens.${index}.regimeAlimentacao`}
+                      render={({ field }) => (
+                        <FormItem className="sm:col-span-2">
+                          <FormLabel className="text-xs">Regime de alimentação</FormLabel>
+                          <Select value={field.value || undefined} onValueChange={field.onChange}>
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue placeholder="Selecione..." />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              {REGIME_ALIMENTACAO_OPTIONS.map((regime) => (
+                                <SelectItem key={regime} value={regime}>
+                                  {regime}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,0.7fr)_minmax(0,1.6fr)]">
                 <FormField
                   control={form.control}
                   name={`itens.${index}.fornecedorId`}
@@ -145,12 +235,25 @@ export function VendaItensFields({
                 />
                 <FormField
                   control={form.control}
+                  name={`itens.${index}.comissao`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Comissão</FormLabel>
+                      <FormControl>
+                        <CurrencyInput {...field} value={field.value ?? 0} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
                   name={`itens.${index}.descricao`}
                   render={({ field }) => (
                     <FormItem className="sm:col-span-2 lg:col-span-1">
-                      <FormLabel className="text-xs">Descrição</FormLabel>
+                      <FormLabel className="text-xs">{periodo ? "Observação" : "Descrição"}</FormLabel>
                       <FormControl>
-                        <Input placeholder="Detalhes desse item..." {...field} />
+                        <Input placeholder={periodo ? "Ex.: quarto duplo vista mar" : "Detalhes desse item..."} {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

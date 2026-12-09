@@ -10,7 +10,7 @@ import type {
   StatusVenda,
   StatusViagem,
   TipoAlerta,
-  TipoCartao,
+  RecebimentoPagamento,
   TipoDocumento,
   TipoFornecedor,
   TipoInteracaoCrm,
@@ -29,20 +29,22 @@ export const STATUS_VIAGEM_OPTIONS = Object.entries(STATUS_VIAGEM_LABEL).map(
   ([value, label]) => ({ value: value as StatusViagem, label })
 );
 
-// "tipoCartao" no banco representa quem adiantou o dinheiro (agência, cliente
-// ou terceiro) — isso vale para qualquer forma de pagamento, não só cartão.
-// O texto exibido, porém, precisa soar certo pra Pix/boleto/dinheiro também,
-// daí o rótulo e as opções serem montados a partir da forma de pagamento
-// escolhida em vez de um texto fixo com a palavra "Cartão".
-export const TIPO_CARTAO_LABEL: Record<TipoCartao, string> = {
-  agencia: "Cartão Agência",
-  cliente: "Cartão Cliente",
-  terceiro: "Cartão de Terceiro",
+// "Como recebi": decide o status da conta gerada no backend.
+export const RECEBIMENTO_LABEL: Record<RecebimentoPagamento, string> = {
+  agencia: "Recebido pela agência",
+  operadora: "Pago direto à operadora",
+  pendente: "A receber do cliente",
 };
 
-export const TIPO_CARTAO_OPTIONS = Object.entries(TIPO_CARTAO_LABEL).map(
-  ([value, label]) => ({ value: value as TipoCartao, label })
+export const RECEBIMENTO_OPTIONS = Object.entries(RECEBIMENTO_LABEL).map(
+  ([value, label]) => ({ value: value as RecebimentoPagamento, label })
 );
+
+export const RECEBIMENTO_TONE: Record<RecebimentoPagamento, "success" | "info" | "warning"> = {
+  agencia: "success",
+  operadora: "info",
+  pendente: "warning",
+};
 
 export const FORMA_PAGAMENTO_LABEL: Record<FormaPagamento, string> = {
   cartao_credito: "Cartão de crédito",
@@ -57,44 +59,8 @@ export const FORMA_PAGAMENTO_OPTIONS = Object.entries(FORMA_PAGAMENTO_LABEL).map
   ([value, label]) => ({ value: value as FormaPagamento, label })
 );
 
-const CAMPO_ORIGEM_LABEL: Record<FormaPagamento, string> = {
-  cartao_credito: "Cartão utilizado",
-  cartao_debito: "Cartão utilizado",
-  pix: "Chave Pix utilizada",
-  boleto: "Origem do boleto",
-  transferencia: "Conta de origem",
-  dinheiro: "Origem do dinheiro",
-};
-
-const ORIGEM_PREFIXO: Record<FormaPagamento, string> = {
-  cartao_credito: "Cartão",
-  cartao_debito: "Cartão",
-  pix: "Pix",
-  boleto: "Boleto",
-  transferencia: "Transferência",
-  dinheiro: "Dinheiro",
-};
-
-const ORIGEM_SUFIXO: Record<TipoCartao, string> = {
-  agencia: "da Agência",
-  cliente: "do Cliente",
-  terceiro: "de Terceiro",
-};
-
-export function campoOrigemLabel(forma: FormaPagamento): string {
-  return CAMPO_ORIGEM_LABEL[forma];
-}
-
-export function origemPagamentoOptions(forma: FormaPagamento) {
-  return (Object.keys(ORIGEM_SUFIXO) as TipoCartao[]).map((tipo) => ({
-    value: tipo,
-    label: `${ORIGEM_PREFIXO[forma]} ${ORIGEM_SUFIXO[tipo]}`,
-  }));
-}
-
-export function origemPagamentoLabel(forma: FormaPagamento, tipo: TipoCartao): string {
-  return `${ORIGEM_PREFIXO[forma]} ${ORIGEM_SUFIXO[tipo]}`;
-}
+export const ehCartao = (forma: FormaPagamento) =>
+  forma === "cartao_credito" || forma === "cartao_debito";
 
 export const STATUS_REEMBOLSO_LABEL: Record<StatusReembolso, string> = {
   solicitado: "Solicitado",
@@ -211,6 +177,14 @@ export const ETAPA_LEAD_LABEL: Record<EtapaLead, string> = {
 export const ETAPA_LEAD_OPTIONS = Object.entries(ETAPA_LEAD_LABEL).map(
   ([value, label]) => ({ value: value as EtapaLead, label })
 );
+
+export const REGIME_ALIMENTACAO_OPTIONS = [
+  "Sem refeição",
+  "Café da manhã",
+  "Meia pensão",
+  "Pensão completa",
+  "All inclusive",
+] as const;
 
 // Bagagens de um trecho: cada tipo guarda a quantidade (0 = não incluída).
 export const BAGAGEM_TIPOS = [

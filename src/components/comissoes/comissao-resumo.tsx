@@ -122,7 +122,7 @@ export function ComissaoResumo({ comissao }: { comissao: Comissao }) {
 
           {(viagem.trechos ?? []).length > 0 && (
             <Secao titulo="Voos" icone={Plane}>
-              <Itinerario trechos={viagem.trechos ?? []} />
+              <Itinerario trechos={viagem.trechos ?? []} tipoViagem={viagem.tipoViagem} />
             </Secao>
           )}
         </>

@@ -8,6 +8,11 @@ export const vendaItemSchema = z.object({
   dataAluguel: z.string().optional().or(z.literal("")),
   seguroCompleto: z.boolean().optional(),
   foraDoTotal: z.boolean().optional(),
+  comissao: z.number().nonnegative("Informe um valor válido.").optional(),
+  nome: z.string().optional().or(z.literal("")),
+  dataInicio: z.string().optional().or(z.literal("")),
+  dataFim: z.string().optional().or(z.literal("")),
+  regimeAlimentacao: z.string().optional().or(z.literal("")),
 });
 
 export const vendaSchema = z.object({

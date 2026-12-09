@@ -69,6 +69,7 @@ model Viagem {
   // Código da reserva (PNR) — preenchido à mão por enquanto; futuramente
   // pela integração de busca da passagem.
   localizador    String?
+  tipoViagem     TipoViagem   @default(ida_volta)
   status         StatusViagem @default(orcamento)
   observacoes    String?
   criadoEm       DateTime     @default(now())
@@ -92,6 +93,14 @@ enum SentidoTrecho {
   volta
 }
 
+// "multidestino": vários segmentos (Trecho 1, 2, 3...), cada um com suas
+// conexões. Em ida/ida_volta, segmento 1 = ida e 2 = volta.
+enum TipoViagem {
+  ida
+  ida_volta
+  multidestino
+}
+
 // Cada voo do itinerário (ida, conexões, volta) é um trecho — um número de
 // voo por trecho. As datas de ida/volta da viagem são derivadas daqui no
 // formulário, mas continuam salvas na Viagem para filtros e alertas.
@@ -100,6 +109,7 @@ model VooTrecho {
   viagemId         String
   ordem            Int
   sentido          SentidoTrecho
+  segmento         Int           @default(1)
   numeroVoo        String?
   companhia        String?
   origemIata       String?
@@ -173,13 +183,24 @@ enum TipoCartao {
   terceiro
 }
 
+// Como a agência recebeu: decide o status da conta gerada.
+// agencia/operadora => pago; pendente => a receber do cliente.
+enum RecebimentoPagamento {
+  agencia
+  operadora
+  pendente
+}
+
 model Pagamento {
   id                  String         @id @default(uuid())
   viagemId            String
   companhiaAerea      String?
   fornecedor          String
   formaPagamento      FormaPagamento
-  tipoCartao          TipoCartao
+  recebimento         RecebimentoPagamento @default(agencia)
+  cartaoUtilizado     String?
+  // tipoCartao/nomeTitularTerceiro/companhiaAerea: só histórico.
+  tipoCartao          TipoCartao?
   nomeTitularTerceiro String?
   valor               Decimal        @db.Decimal(12, 2)
   parcelas            Int            @default(1)
@@ -473,6 +494,12 @@ model VendaItem {
   fornecedorId   String?
   descricao      String?
   valor          Decimal   @db.Decimal(12, 2)
+  comissao       Decimal?  @db.Decimal(12, 2)
+  // Nome do hotel/passeio/transfer e período (check-in/check-out, vigência).
+  nome              String?
+  dataInicio        DateTime?
+  dataFim           DateTime?
+  regimeAlimentacao String?
   dataAluguel    DateTime?
   seguroCompleto Boolean?
   // Item que já está incluso em outro (ex.: hotel dentro do pacote): aparece

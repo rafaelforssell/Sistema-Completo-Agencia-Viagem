@@ -1,5 +1,6 @@
 "use client";
 
+import { detalheItemVenda } from "@/lib/venda-item";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -27,11 +28,12 @@ import {
   STATUS_VENDA_LABEL,
   STATUS_VIAGEM_LABEL,
   TIPO_VENDA_LABEL,
-  origemPagamentoLabel,
+  RECEBIMENTO_LABEL,
   resumoBagagens,
 } from "@/lib/constants";
 import { formatCurrency, formatDate, formatHorarioVoo } from "@/lib/format";
-import type { ContaFinanceira, Pagamento, StatusConta, StatusViagem, VooTrecho } from "@/types/entities";
+import { agruparTrechos, rotaDoGrupo } from "@/lib/itinerario";
+import type { ContaFinanceira, Pagamento, StatusConta, StatusViagem, TipoViagem, VooTrecho } from "@/types/entities";
 
 const STATUS_VIAGEM_TONE: Record<StatusViagem, StatusTone> = {
   orcamento: "neutral",
@@ -123,7 +125,7 @@ export function ViagemResumo({ viagemId, acoes = true }: ViagemResumoProps) {
       <Totais totais={resumo.totais} />
 
       <Secao titulo="Itinerário" icone={Plane}>
-        <Itinerario trechos={resumo.trechos} />
+        <Itinerario trechos={resumo.trechos} tipoViagem={resumo.tipoViagem} />
       </Secao>
 
       <Secao titulo={`Passageiros (${resumo.passageiros.length})`} icone={Users}>
@@ -158,6 +160,9 @@ export function ViagemResumo({ viagemId, acoes = true }: ViagemResumoProps) {
                 <span key="i">
                   <span className="font-medium">{TIPO_VENDA_LABEL[item.tipo]}</span>
                   {item.descricao && <span className="text-muted-foreground"> · {item.descricao}</span>}
+                {detalheItemVenda(item, { comComissao: true }) && (
+                <span className="block text-xs text-muted-foreground">{detalheItemVenda(item, { comComissao: true })}</span>
+              )}
                   {item.foraDoTotal && <span className="text-xs text-muted-foreground"> (incluso, fora do total)</span>}
                   {item.statusVenda === "cancelada" && (
                     <span className="text-destructive"> ({STATUS_VENDA_LABEL.cancelada})</span>
@@ -237,15 +242,15 @@ export function PagamentosSecao({ pagamentos }: { pagamentos: Pagamento[] }) {
         <Vazio>Nenhum pagamento registrado.</Vazio>
       ) : (
         <Tabela
-          cabecalho={["Data", "Fornecedor", "Forma", "Origem", "Parcelas", "Valor"]}
+          cabecalho={["Data", "Fornecedor", "Forma", "Recebimento", "Parcelas", "Valor"]}
           alinharUltimaDireita
           linhas={pagamentos.map((p) => [
             formatDate(p.dataPagamento),
             p.fornecedor,
             FORMA_PAGAMENTO_LABEL[p.formaPagamento],
-            p.tipoCartao === "terceiro" && p.nomeTitularTerceiro
-              ? `${origemPagamentoLabel(p.formaPagamento, p.tipoCartao)} (${p.nomeTitularTerceiro})`
-              : origemPagamentoLabel(p.formaPagamento, p.tipoCartao),
+            p.cartaoUtilizado
+              ? `${RECEBIMENTO_LABEL[p.recebimento]} (${p.cartaoUtilizado})`
+              : RECEBIMENTO_LABEL[p.recebimento],
             p.parcelas > 1 ? `${p.parcelas}x` : "À vista",
             formatCurrency(p.valor),
           ])}
@@ -303,14 +308,20 @@ export function Totais({ totais }: { totais: { totalVendido: number; pagoFornece
   );
 }
 
-export function Itinerario({ trechos }: { trechos: VooTrecho[] }) {
-  const ida = trechos.filter((t) => t.sentido === "ida");
-  const volta = trechos.filter((t) => t.sentido === "volta");
+export function Itinerario({ trechos, tipoViagem }: { trechos: VooTrecho[]; tipoViagem?: TipoViagem }) {
   if (trechos.length === 0) return <Vazio>Nenhum voo cadastrado.</Vazio>;
+  const grupos = agruparTrechos(trechos, tipoViagem);
+  const multidestino = tipoViagem === "multidestino" || grupos.some((g) => g.titulo.startsWith("Trecho"));
   return (
     <div className="space-y-4 text-sm">
-      {ida.length > 0 && <GrupoTrechos titulo="Ida" icone={PlaneTakeoff} trechos={ida} />}
-      {volta.length > 0 && <GrupoTrechos titulo="Volta" icone={PlaneLanding} trechos={volta} />}
+      {grupos.map((g) => (
+        <GrupoTrechos
+          key={g.segmento}
+          titulo={multidestino ? `${g.titulo} · ${rotaDoGrupo(g.trechos)}` : g.titulo}
+          icone={g.segmento === 1 ? PlaneTakeoff : multidestino ? Plane : PlaneLanding}
+          trechos={g.trechos}
+        />
+      ))}
     </div>
   );
 }

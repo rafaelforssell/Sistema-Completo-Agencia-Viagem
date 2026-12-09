@@ -36,6 +36,11 @@ export const vendaItemSchema = z.object({
   dataAluguel: z.string().optional().or(z.literal("")),
   seguroCompleto: z.boolean().optional(),
   foraDoTotal: z.boolean().optional(),
+  comissao: z.number().nonnegative().optional(),
+  nome: z.string().optional().or(z.literal("")),
+  dataInicio: z.string().optional().or(z.literal("")),
+  dataFim: z.string().optional().or(z.literal("")),
+  regimeAlimentacao: z.string().optional().or(z.literal("")),
 });
 
 const vendaSchema = z.object({
@@ -60,6 +65,11 @@ export function serializeVenda(venda: VendaCompleta) {
     dataAluguel: item.dataAluguel?.toISOString(),
     seguroCompleto: item.seguroCompleto ?? undefined,
     foraDoTotal: item.foraDoTotal,
+    comissao: toNumber(item.comissao) ?? undefined,
+    nome: item.nome ?? undefined,
+    dataInicio: item.dataInicio?.toISOString(),
+    dataFim: item.dataFim?.toISOString(),
+    regimeAlimentacao: item.regimeAlimentacao ?? undefined,
   }));
 
   return {
@@ -91,7 +101,32 @@ export function toItemData(item: z.infer<typeof vendaItemSchema>) {
     dataAluguel: item.dataAluguel ? new Date(item.dataAluguel) : null,
     seguroCompleto: item.seguroCompleto ?? null,
     foraDoTotal: item.foraDoTotal ?? false,
+    comissao: item.comissao ? item.comissao : null,
+    nome: item.nome?.trim() || null,
+    dataInicio: item.dataInicio ? new Date(item.dataInicio) : null,
+    dataFim: item.dataFim ? new Date(item.dataFim) : null,
+    regimeAlimentacao: item.regimeAlimentacao || null,
   };
+}
+
+// Comissão da viagem = soma das comissões dos itens das vendas dela (vendas
+// canceladas ficam de fora). Só age quando algum item tem comissão — viagens
+// antigas, com a comissão digitada à mão, ficam como estão.
+export async function recalcularComissaoDaViagem(
+  db: Prisma.TransactionClient | PrismaClient,
+  viagemId: string | null | undefined
+) {
+  if (!viagemId) return;
+  const soma = await db.vendaItem.aggregate({
+    _sum: { comissao: true },
+    where: { venda: { viagemId, status: { not: "cancelada" } } },
+  });
+  const total = toNumber(soma._sum.comissao) ?? 0;
+  if (total <= 0) return;
+
+  const principal = await db.comissao.findFirst({ where: { viagemId }, orderBy: { criadoEm: "asc" } });
+  if (principal) await db.comissao.update({ where: { id: principal.id }, data: { valor: total } });
+  else await db.comissao.create({ data: { viagemId, valor: total } });
 }
 
 export async function gerarNumeroPedido(db: Prisma.TransactionClient | PrismaClient = prisma): Promise<string> {
@@ -188,6 +223,7 @@ vendasRouter.post(
       },
       include: { numeroPedidoExtras: true, itens: true },
     });
+    await recalcularComissaoDaViagem(prisma, venda.viagemId);
 
     res.status(201).json(serializeVenda(venda));
   })
@@ -197,6 +233,7 @@ vendasRouter.put(
   "/:id",
   asyncHandler(async (req, res) => {
     const input = vendaSchema.partial().parse(req.body);
+    const anterior = await prisma.venda.findUnique({ where: { id: req.params.id }, select: { viagemId: true } });
     const data: Prisma.VendaUpdateInput = {};
     if (input.clienteId !== undefined) data.cliente = { connect: { id: input.clienteId } };
     if (input.viagemId !== undefined) {
@@ -228,6 +265,8 @@ vendasRouter.put(
       data,
       include: { numeroPedidoExtras: true, itens: true },
     });
+    await recalcularComissaoDaViagem(prisma, venda.viagemId);
+    if (anterior?.viagemId !== venda.viagemId) await recalcularComissaoDaViagem(prisma, anterior?.viagemId);
     res.json(serializeVenda(venda));
   })
 );

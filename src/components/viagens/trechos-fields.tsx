@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
-import { ChevronDown, Loader2, PlaneLanding, PlaneTakeoff, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronDown, Loader2, Plane, PlaneLanding, PlaneTakeoff, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,7 +13,8 @@ import { useBuscarVoo } from "@/hooks/use-integracoes";
 import { BAGAGEM_TIPOS, type CampoBagagem } from "@/lib/constants";
 import type { TrechoFormValues, ViagemFormValues } from "@/lib/schemas/viagem";
 import { cn } from "@/lib/utils";
-import type { SentidoTrecho } from "@/types/entities";
+import { TIPO_VIAGEM_OPTIONS, rotaDoGrupo, segmentoDe, sentidoDoSegmento, tituloDoSegmento } from "@/lib/itinerario";
+import type { TipoViagem } from "@/types/entities";
 
 const TRECHO_VAZIO = {
   numeroVoo: "",
@@ -36,32 +37,59 @@ const TRECHO_VAZIO = {
   bagExtra: 0,
 };
 
-type CampoTrecho = `trechos.${number}.${Exclude<keyof TrechoFormValues, "sentido" | CampoBagagem>}`;
+type CampoTrecho = `trechos.${number}.${Exclude<keyof TrechoFormValues, "sentido" | "segmento" | CampoBagagem>}`;
 
-// Itinerário da viagem, separado em Ida e Volta. Cada voo é um trecho; uma
-// conexão é o voo seguinte no mesmo sentido, saindo de onde o anterior
-// chegou. A busca por nº do voo preenche o trecho; tudo continua editável.
+// Itinerário da viagem em grupos: Ida/Volta ou, no multidestino, Trecho 1,
+// 2, 3... Cada voo é um trecho; uma conexão (voo intermediário) é o voo
+// seguinte no mesmo grupo, saindo de onde o anterior chegou. A busca por nº
+// do voo preenche o trecho; tudo continua editável.
 export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> }) {
   const trechos = useFieldArray({ control: form.control, name: "trechos" });
   const valores = form.watch("trechos") ?? [];
+  const tipoViagem = form.watch("tipoViagem") ?? "ida_volta";
   const buscarVoo = useBuscarVoo();
   const [buscandoIndex, setBuscandoIndex] = useState<number | null>(null);
   const [detalhesAbertos, setDetalhesAbertos] = useState<Set<string>>(new Set());
 
-  // Índices (no array do formulário) dos voos de cada sentido, em ordem.
-  const indices = (sentido: SentidoTrecho) =>
-    trechos.fields.map((_, i) => i).filter((i) => valores[i]?.sentido === sentido);
+  // Índices (no array do formulário) dos voos de cada segmento, em ordem.
+  const indices = (segmento: number) =>
+    trechos.fields.map((_, i) => i).filter((i) => valores[i] && segmentoDe(valores[i]) === segmento);
 
-  function adicionar(sentido: SentidoTrecho) {
-    const doSentido = indices(sentido);
-    const ultimo = doSentido.at(-1);
-    // Ida fica antes da volta; dentro do sentido, o novo voo entra no fim.
-    const posicao = ultimo !== undefined ? ultimo + 1 : sentido === "ida" ? 0 : trechos.fields.length;
-    const anterior = ultimo !== undefined ? valores[ultimo] : undefined;
+  const maiorSegmento = Math.max(1, ...valores.map((t) => (t ? segmentoDe(t) : 1)));
+  const segmentosVisiveis =
+    tipoViagem === "ida"
+      ? [1]
+      : tipoViagem === "ida_volta"
+        ? [1, 2]
+        : Array.from({ length: maiorSegmento }, (_, i) => i + 1);
+
+  function mudarTipo(novo: TipoViagem) {
+    if (novo === "ida" && maiorSegmento > 1) {
+      toast.error("Remova os voos de volta antes de mudar para só ida.");
+      return;
+    }
+    if (novo === "ida_volta" && maiorSegmento > 2) {
+      toast.error("Remova os trechos a partir do 3º antes de mudar para ida e volta.");
+      return;
+    }
+    form.setValue("tipoViagem", novo, { shouldDirty: true });
+  }
+
+  function adicionar(segmento: number) {
+    const doSegmento = indices(segmento);
+    const ultimo = doSegmento.at(-1);
+    // Os voos ficam ordenados por segmento; o novo entra no fim do seu.
+    const antes = trechos.fields.map((_, i) => i).filter((i) => valores[i] && segmentoDe(valores[i]) <= segmento);
+    const posicao = antes.length > 0 ? antes[antes.length - 1] + 1 : 0;
+    // Conexão: sai de onde o voo anterior chegou. No multidestino, o 1º voo
+    // de um trecho novo sai de onde o trecho anterior terminou.
+    const anteriorIndex =
+      ultimo ?? (tipoViagem === "multidestino" && segmento > 1 ? indices(segmento - 1).at(-1) : undefined);
+    const anterior = anteriorIndex !== undefined ? valores[anteriorIndex] : undefined;
     trechos.insert(posicao, {
-      sentido,
+      sentido: sentidoDoSegmento(segmento),
+      segmento,
       ...TRECHO_VAZIO,
-      // Conexão: sai de onde o voo anterior chegou, normalmente na mesma cia.
       origemIata: anterior?.destinoIata ?? "",
       origemAeroporto: anterior?.destinoAeroporto ?? "",
       companhia: anterior?.companhia ?? "",
@@ -84,10 +112,13 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
     const numero = form.getValues(`trechos.${index}.numeroVoo`)?.trim();
     if (!numero) return;
     // A busca é por número + data de partida: usa a data já preenchida no
-    // trecho ou, se ainda não tem, a data de ida/volta da viagem.
+    // trecho ou, se ainda não tem, a chegada do voo anterior / a data de
+    // ida/volta da viagem.
     const trecho = form.getValues(`trechos.${index}`);
+    const anterior = index > 0 ? form.getValues(`trechos.${index - 1}`) : undefined;
     const data =
       trecho.partidaPrevista?.slice(0, 10) ||
+      (segmentoDe(trecho) > 1 && tipoViagem === "multidestino" ? anterior?.chegadaPrevista?.slice(0, 10) : "") ||
       (trecho.sentido === "ida" ? form.getValues("dataIda") : form.getValues("dataVolta"));
     if (!data) {
       toast.error("Informe a data da viagem (ou a partida do voo) antes de buscar.");
@@ -120,26 +151,30 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
     );
   }
 
-  function grupo(sentido: SentidoTrecho) {
-    const doSentido = indices(sentido);
-    const Icone = sentido === "ida" ? PlaneTakeoff : PlaneLanding;
-    const titulo = sentido === "ida" ? "Ida" : "Volta";
-    const conexoes = Math.max(doSentido.length - 1, 0);
+  function grupo(segmento: number) {
+    const doSegmento = indices(segmento);
+    const multidestino = tipoViagem === "multidestino";
+    const Icone = segmento === 1 ? PlaneTakeoff : multidestino ? Plane : PlaneLanding;
+    const titulo = tituloDoSegmento(segmento, tipoViagem);
+    const conexoes = Math.max(doSegmento.length - 1, 0);
+    const rota = rotaDoGrupo(doSegmento.map((i) => valores[i]));
+    const nomeAdicionar = multidestino ? `no trecho ${segmento}` : segmento === 1 ? "na ida" : "na volta";
 
     return (
       <div className="space-y-2">
         <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <Icone className="h-4 w-4" />
           {titulo}
-          {doSentido.length > 0 &&
+          {multidestino && rota && <span className="font-normal">· {rota}</span>}
+          {doSegmento.length > 0 &&
             ` · ${conexoes === 0 ? "sem conexão" : `${conexoes} ${conexoes === 1 ? "conexão" : "conexões"}`}`}
         </p>
 
-        {doSentido.map((index, posicao) => {
+        {doSegmento.map((index, posicao) => {
           const id = trechos.fields[index].id;
           const aberto = detalhesAbertos.has(id);
           const buscando = buscarVoo.isPending && buscandoIndex === index;
-          const anterior = posicao > 0 ? valores[doSentido[posicao - 1]] : undefined;
+          const anterior = posicao > 0 ? valores[doSegmento[posicao - 1]] : undefined;
           return (
             <Fragment key={id}>
               {anterior && <ConexaoInfo anterior={anterior} proximo={valores[index] ?? {}} />}
@@ -233,11 +268,15 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
           type="button"
           variant="outline"
           size="sm"
-          className={cn(doSentido.length > 0 && "border-primary/40 text-primary hover:text-primary")}
-          onClick={() => adicionar(sentido)}
+          className={cn(doSegmento.length > 0 && "border-primary/40 text-primary hover:text-primary")}
+          onClick={() => adicionar(segmento)}
         >
           <Plus className="h-4 w-4" />
-          {doSentido.length > 0 ? `Adicionar conexão na ${sentido}` : `Adicionar voo de ${sentido}`}
+          {doSegmento.length > 0
+            ? `Adicionar conexão ${nomeAdicionar}`
+            : multidestino
+              ? `Adicionar voo do trecho ${segmento}`
+              : `Adicionar voo de ${segmento === 1 ? "ida" : "volta"}`}
         </Button>
       </div>
     );
@@ -245,15 +284,44 @@ export function TrechosFields({ form }: { form: UseFormReturn<ViagemFormValues> 
 
   return (
     <div className="space-y-4 rounded-lg border border-border p-4">
-      <div>
-        <p className="text-sm font-medium">Voos</p>
-        <p className="text-xs text-muted-foreground">
-          Para uma conexão, adicione o próximo voo — ele já sai do aeroporto onde o anterior chega. As datas de ida e
-          volta são preenchidas a partir daqui.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium">Voos</p>
+          <p className="text-xs text-muted-foreground">
+            Para uma conexão, adicione o próximo voo — ele já sai do aeroporto onde o anterior chega. As datas de ida e
+            volta são preenchidas a partir daqui.
+          </p>
+        </div>
+        <div className="flex rounded-md border border-border p-0.5" role="radiogroup" aria-label="Tipo de viagem">
+          {TIPO_VIAGEM_OPTIONS.map((opcao) => (
+            <Button
+              key={opcao.value}
+              type="button"
+              size="sm"
+              role="radio"
+              aria-checked={tipoViagem === opcao.value}
+              variant={tipoViagem === opcao.value ? "default" : "ghost"}
+              className="h-7"
+              onClick={() => mudarTipo(opcao.value)}
+            >
+              {opcao.label}
+            </Button>
+          ))}
+        </div>
       </div>
-      {grupo("ida")}
-      <div className="border-t border-border pt-4">{grupo("volta")}</div>
+      {segmentosVisiveis.map((segmento, i) => (
+        <div key={segmento} className={cn(i > 0 && "border-t border-border pt-4")}>
+          {grupo(segmento)}
+        </div>
+      ))}
+      {tipoViagem === "multidestino" && (
+        <div className="border-t border-border pt-4">
+          <Button type="button" variant="outline" size="sm" onClick={() => adicionar(maiorSegmento + 1)}>
+            <Plus className="h-4 w-4" />
+            Adicionar trecho (multidestino)
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

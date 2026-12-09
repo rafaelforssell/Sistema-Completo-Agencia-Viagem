@@ -17,7 +17,8 @@ export function VoucherTab({ viagemId }: { viagemId: string }) {
         <div className="space-y-1">
           <p className="text-sm font-medium">Voucher da viagem</p>
           <p className="max-w-sm text-sm text-muted-foreground">
-            Gere o voucher em PDF com os dados do cliente, família, itinerário e pagamento.
+            Gere o voucher em PDF com voos, hotéis, localizadores, serviços contratados e passageiros
+            (sem valores nem pagamentos).
             O documento é montado pelo servidor a partir dos dados cadastrados.
           </p>
         </div>

@@ -24,6 +24,7 @@ import { TrechosFields } from "@/components/viagens/trechos-fields";
 import { Itinerario } from "@/components/viagens/viagem-resumo";
 import {
   NumerosPedidoExtrasFields,
+  somarComissoes,
   somarItens,
   VendaItensFields,
   type VendaItensShape,
@@ -31,6 +32,7 @@ import {
 import { useCliente } from "@/hooks/use-clientes";
 import { STATUS_VIAGEM_LABEL, STATUS_VIAGEM_OPTIONS, TIPO_VENDA_LABEL } from "@/lib/constants";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { segmentoDe, sentidoDoSegmento } from "@/lib/itinerario";
 import { cn } from "@/lib/utils";
 import {
   viagemCriacaoSchema,
@@ -39,7 +41,7 @@ import {
   type TrechoFormValues,
   type ViagemFormValues,
 } from "@/lib/schemas/viagem";
-import type { Cliente, PassageiroInput, Viagem, ViagemInput } from "@/types/entities";
+import type { Cliente, PassageiroInput, TipoViagem, Viagem, ViagemInput } from "@/types/entities";
 
 interface ViagemFormProps {
   viagem?: Viagem;
@@ -57,7 +59,7 @@ const ETAPAS = [
   {
     id: "viagem",
     titulo: "Viagem e voos",
-    campos: ["clienteId", "destino", "status", "localizador", "dataIda", "dataVolta", "companhiaAerea", "trechos"],
+    campos: ["clienteId", "destino", "status", "localizador", "dataIda", "dataVolta", "companhiaAerea", "tipoViagem", "trechos"],
   },
   { id: "passageiros", titulo: "Passageiros", campos: ["incluirCliente", "passageiros"] },
   { id: "venda", titulo: "Venda", campos: ["dataVenda", "itens", "numeroPedidoExtras", "vendaObservacoes"] },
@@ -73,17 +75,29 @@ function passageiroDoCliente(cliente: Cliente): PassageiroInput {
   return { ...passageiroParaFormulario(cliente), parentesco: "Titular" };
 }
 
-// Data de ida = partida do 1º trecho de ida; data de volta = partida do
-// último trecho de volta; companhia e destino vêm dos trechos de ida.
+// Data de ida = partida do 1º voo; data de volta = partida do último voo do
+// último grupo (volta, ou último trecho do multidestino); companhia e
+// destino vêm da ida / 1º trecho.
 function derivarDosTrechos(trechos: TrechoFormValues[]) {
-  const ida = trechos.filter((t) => t.sentido === "ida");
-  const volta = trechos.filter((t) => t.sentido === "volta");
+  const ida = trechos.filter((t) => segmentoDe(t) === 1);
+  const maior = Math.max(1, ...trechos.map(segmentoDe));
+  const ultimoGrupo = maior > 1 ? trechos.filter((t) => segmentoDe(t) === maior) : [];
   return {
     dataIda: ida[0]?.partidaPrevista?.slice(0, 10),
-    dataVolta: volta.at(-1)?.partidaPrevista?.slice(0, 10),
+    dataVolta: ultimoGrupo.at(-1)?.partidaPrevista?.slice(0, 10),
     companhiaAerea: trechos.find((t) => t.companhia)?.companhia,
     destino: ida.at(-1)?.destinoAeroporto,
   };
+}
+
+// No multidestino, renumera os trechos em sequência (1, 2, 3...) caso algum
+// tenha ficado vazio. Em todos os tipos, o sentido segue o grupo.
+function normalizarSegmentos(trechos: TrechoFormValues[], tipo: TipoViagem): TrechoFormValues[] {
+  const ordem = [...new Set(trechos.map(segmentoDe))].sort((a, b) => a - b);
+  return trechos.map((t) => {
+    const segmento = tipo === "multidestino" ? ordem.indexOf(segmentoDe(t)) + 1 : segmentoDe(t);
+    return { ...t, segmento, sentido: sentidoDoSegmento(segmento) };
+  });
 }
 
 export function ViagemForm({ viagem, clienteFixo, onSubmit, isSubmitting, onCancel, paginaInteira }: ViagemFormProps) {
@@ -102,11 +116,13 @@ export function ViagemForm({ viagem, clienteFixo, onSubmit, isSubmitting, onCanc
       dataVolta: viagem?.dataVolta?.slice(0, 10) ?? "",
       companhiaAerea: viagem?.companhiaAerea ?? "",
       localizador: viagem?.localizador ?? "",
+      tipoViagem: viagem?.tipoViagem ?? "ida_volta",
       status: viagem?.status ?? "orcamento",
       observacoes: viagem?.observacoes ?? "",
       trechos:
         viagem?.trechos?.map((t) => ({
           sentido: t.sentido,
+          segmento: segmentoDe(t),
           numeroVoo: t.numeroVoo ?? "",
           companhia: t.companhia ?? "",
           origemIata: t.origemIata ?? "",
@@ -161,6 +177,16 @@ export function ViagemForm({ viagem, clienteFixo, onSubmit, isSubmitting, onCanc
   const { data: clienteSelecionado } = useCliente(criando && incluirCliente ? clienteId || undefined : undefined);
   const nomeCliente = clienteSelecionado?.nome ?? clienteFixo?.nome;
 
+  // Comissão por item: quando algum item tem comissão, a da viagem é a soma
+  // (o backend recalcula igual). Na edição os itens vêm das vendas da viagem.
+  const itensForm = form.watch("itens");
+  const comissaoDosItens = criando
+    ? somarComissoes(itensForm)
+    : (viagem?.vendas ?? [])
+        .filter((v) => v.status !== "cancelada")
+        .reduce((soma, v) => soma + somarComissoes(v.itens), 0);
+  const comissaoAutomatica = comissaoDosItens > 0;
+
   function enviar(valores: ViagemFormValues) {
     const base = {
       clienteId: valores.clienteId,
@@ -169,10 +195,14 @@ export function ViagemForm({ viagem, clienteFixo, onSubmit, isSubmitting, onCanc
       dataVolta: valores.dataVolta,
       companhiaAerea: valores.companhiaAerea,
       localizador: valores.localizador,
+      tipoViagem: valores.tipoViagem,
       status: valores.status,
       observacoes: valores.observacoes,
-      trechos: valores.trechos,
-      comissao: { valor: Number(valores.comissaoValor) || 0, fornecedor: valores.comissaoFornecedor },
+      trechos: normalizarSegmentos(valores.trechos, valores.tipoViagem),
+      comissao: {
+        valor: comissaoAutomatica ? comissaoDosItens : Number(valores.comissaoValor) || 0,
+        fornecedor: valores.comissaoFornecedor,
+      },
     };
 
     if (!criando) {
@@ -381,8 +411,15 @@ export function ViagemForm({ viagem, clienteFixo, onSubmit, isSubmitting, onCanc
             <FormItem>
               <FormLabel>Valor da comissão</FormLabel>
               <FormControl>
-                <CurrencyInput {...field} />
+                {comissaoAutomatica ? (
+                  <CurrencyInput value={comissaoDosItens} onChange={() => {}} readOnly className="bg-muted" />
+                ) : (
+                  <CurrencyInput {...field} />
+                )}
               </FormControl>
+              {comissaoAutomatica && (
+                <p className="text-xs text-muted-foreground">Soma das comissões dos itens vendidos.</p>
+              )}
               <FormMessage />
             </FormItem>
           )}
@@ -629,7 +666,7 @@ function Revisao({
       </div>
       <div className="space-y-2">
         <p className="text-xs font-medium text-muted-foreground">Voos</p>
-        <Itinerario trechos={trechos} />
+        <Itinerario trechos={trechos} tipoViagem={valores.tipoViagem} />
       </div>
     </div>
   );

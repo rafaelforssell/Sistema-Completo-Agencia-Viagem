@@ -1,5 +1,6 @@
 "use client";
 
+import { detalheItemVenda } from "@/lib/venda-item";
 import Link from "next/link";
 import { CalendarDays, ExternalLink, Mail, Phone, Plane, ShoppingBag, User } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -109,6 +110,9 @@ export function VendaResumo({ vendaId }: { vendaId: string }) {
             <span key="i">
               <span className="font-medium">{TIPO_VENDA_LABEL[item.tipo]}</span>
               {item.descricao && <span className="text-muted-foreground"> · {item.descricao}</span>}
+                {detalheItemVenda(item, { comComissao: true }) && (
+                <span className="block text-xs text-muted-foreground">{detalheItemVenda(item, { comComissao: true })}</span>
+              )}
               {item.foraDoTotal && <span className="text-xs text-muted-foreground"> (incluso, fora do total)</span>}
               {item.tipo === "aluguel_carro" && (item.dataAluguel || item.seguroCompleto !== undefined) && (
                 <span className="block text-xs text-muted-foreground">

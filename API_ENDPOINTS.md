@@ -61,13 +61,15 @@ Campos: `nome`, `email?`, `telefone?`, `telefoneDdi?` (código do país, ex.: `+
 | POST | `/viagens` | Cria a viagem **e, na mesma transação**, os trechos de voo, os passageiros, a comissão e a venda (a viagem sempre entra em Vendas). |
 | PUT | `/viagens/:id` | Atualiza viagem. Se `trechos` vier, substitui todos; `comissao` faz upsert da comissão da viagem (`valor: 0` remove); mudar `status` sincroniza o status da(s) venda(s) vinculada(s). |
 | DELETE | `/viagens/:id` | Remove viagem (cascata: passageiros, pagamentos, reembolsos). |
-| POST | `/viagens/:id/voucher` | Gera o PDF do voucher no servidor. Resposta `{ url, geradoEm }`. |
+| POST | `/viagens/:id/voucher` | Gera o PDF do voucher no servidor (aéreo, hotéis, localizadores, transfer, passeios, seguro, carro, passageiros — **sem valores nem pagamentos**). Resposta `{ url, geradoEm }`. |
 
 Campos: `clienteId`, `destino`, `dataIda`, `dataVolta`, `companhiaAerea?`, `localizador?`,
+`tipoViagem?` (`ida` \| `ida_volta` \| `multidestino`, padrão `ida_volta`),
 `status` (`orcamento` \| `confirmada` \| `em_andamento` \| `concluida` \| `cancelada`), `observacoes?`,
 `trechos?`, `comissao?` (`{ valor, fornecedor? }`).
 
 `trechos[]` (itinerário — um item por voo; conexões são trechos extras): `sentido` (`ida` \| `volta`),
+`segmento?` (grupo do itinerário: 1 = ida, 2 = volta; no multidestino, Trecho 1..N — padrão derivado do `sentido`),
 `numeroVoo?`, `companhia?`, `origemIata?`, `origemAeroporto?`, `destinoIata?`, `destinoAeroporto?`,
 `partidaPrevista?`, `chegadaPrevista?` (horário **local do aeroporto**, `AAAA-MM-DDTHH:mm`, salvo como
 UTC para ser exibido sem conversão de fuso), `terminalPartida?`, `terminalChegada?`, `aeronave?`,
@@ -102,13 +104,19 @@ quando informado, senão `nome` (case-insensitive).
 |---|---|---|
 | GET | `/viagens/:viagemId/pagamentos` | Lista pagamentos da viagem. |
 | POST | `/viagens/:viagemId/pagamentos` | Registra pagamento. |
+| POST | `/viagens/:viagemId/pagamentos/lote` | Registra várias formas de uma vez: `{ fornecedor, dataPagamento, observacoes?, formas: [{ formaPagamento, recebimento, cartaoUtilizado?, valor, parcelas }] }`. Cada forma vira um pagamento. Resposta: array de pagamentos. |
 | PUT | `/pagamentos/:id` | Atualiza pagamento. |
 | DELETE | `/pagamentos/:id` | Remove pagamento. |
 
-Campos: `companhiaAerea?`, `fornecedor`, `formaPagamento` (`cartao_credito` \|
+Campos: `fornecedor`, `formaPagamento` (`cartao_credito` \|
 `cartao_debito` \| `pix` \| `boleto` \| `transferencia` \| `dinheiro`),
-`tipoCartao` (`agencia` \| `cliente` \| `terceiro`), `nomeTitularTerceiro?`
-(obrigatório quando `tipoCartao = terceiro`), `valor`, `parcelas`, `dataPagamento`, `observacoes?`.
+`recebimento` (`agencia` \| `operadora` \| `pendente`), `cartaoUtilizado?` (texto livre,
+só guardado para cartão), `valor`, `parcelas`, `dataPagamento`, `observacoes?`.
+
+Cada pagamento gera uma conta "a receber" vinculada, com status decidido por `recebimento`:
+`agencia` → `pago` (entra nos totais); `operadora` → `pago`, fora dos totais (o cliente pagou
+direto à operadora); `pendente` → `pendente` (a receber do cliente). Os campos antigos
+`tipoCartao`, `nomeTitularTerceiro` e `companhiaAerea` ficam no banco só como histórico.
 
 ## Reembolsos
 
@@ -255,7 +263,14 @@ específico — é assim que um pacote fechado com uma operadora pode ter um ite
 de hotel apontando para o fornecedor do hotel), `descricao?`, `valor`,
 `dataAluguel?` e `seguroCompleto?` (só fazem sentido quando `tipo = aluguel_carro`),
 `foraDoTotal?` (padrão `false` — marca um item que já está incluso em outro,
-ex.: o hotel dentro do pacote; ele aparece na venda mas não soma no `valorTotal`).
+ex.: o hotel dentro do pacote; ele aparece na venda mas não soma no `valorTotal`),
+`comissao?` (comissão do item em R$), `nome?` (nome do hotel/passeio/transfer/seguro),
+`dataInicio?` / `dataFim?` (check-in/check-out, vigência, data do passeio) e
+`regimeAlimentacao?` (hotel: "Sem refeição", "Café da manhã", "Meia pensão", "Pensão completa",
+"All inclusive").
+
+Quando algum item das vendas (não canceladas) de uma viagem tem `comissao`, a comissão principal
+da viagem passa a ser a **soma** delas — recalculada ao criar/editar a viagem ou a venda.
 
 ## CRM
 

@@ -103,7 +103,7 @@ export default function ViagemDetalhePage() {
         <TabsContent value="voos" className="pt-4">
           <Card>
             <CardContent className="space-y-4 pt-6">
-              <Itinerario trechos={viagem.trechos ?? []} />
+              <Itinerario trechos={viagem.trechos ?? []} tipoViagem={viagem.tipoViagem} />
               <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-4 w-4" />
                 Editar voos

@@ -4,10 +4,9 @@ import { pagamentosApi } from "@/lib/api/pagamentos";
 import { viagensKeys } from "@/hooks/use-viagens";
 import { contasKeys } from "@/hooks/use-contas";
 import { ApiError } from "@/lib/http";
-import type { PagamentoInput } from "@/types/entities";
+import type { PagamentoInput, PagamentoLoteInput } from "@/types/entities";
 
-// Pagamentos feitos no cartão da agência geram automaticamente uma conta "a
-// receber" no backend (ver sincronizarContaDoPagamento) — sem invalidar
+// Todo pagamento gera automaticamente uma conta "a receber" no backend (ver sincronizarContaDoPagamento) — sem invalidar
 // essas queries, Painel e Contas só refletiriam a mudança após um reload.
 function invalidarFinanceiro(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: contasKeys.all });
@@ -35,6 +34,20 @@ export function useCriarPagamento(viagemId: string) {
       queryClient.invalidateQueries({ queryKey: viagensKeys.detalhe(viagemId) });
       invalidarFinanceiro(queryClient);
       toast.success("Pagamento registrado.");
+    },
+    onError: (error: ApiError) => toast.error(error.message),
+  });
+}
+
+export function useCriarPagamentosLote(viagemId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PagamentoLoteInput) => pagamentosApi.criarLote(viagemId, input),
+    onSuccess: (pagamentos) => {
+      queryClient.invalidateQueries({ queryKey: pagamentosKeys.porViagem(viagemId) });
+      queryClient.invalidateQueries({ queryKey: viagensKeys.detalhe(viagemId) });
+      invalidarFinanceiro(queryClient);
+      toast.success(pagamentos.length > 1 ? `${pagamentos.length} pagamentos registrados.` : "Pagamento registrado.");
     },
     onError: (error: ApiError) => toast.error(error.message),
   });

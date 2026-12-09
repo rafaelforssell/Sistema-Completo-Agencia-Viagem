@@ -99,6 +99,7 @@ export interface Viagem extends Timestamps {
   dataVolta: string;
   companhiaAerea?: string;
   localizador?: string;
+  tipoViagem?: TipoViagem;
   status: StatusViagem;
   observacoes?: string;
   trechos?: VooTrecho[];
@@ -111,11 +112,14 @@ export interface Viagem extends Timestamps {
 }
 
 export type SentidoTrecho = "ida" | "volta";
+export type TipoViagem = "ida" | "ida_volta" | "multidestino";
 
 export interface VooTrecho {
   id?: ID;
   ordem?: number;
   sentido: SentidoTrecho;
+  // 1 = ida, 2 = volta; no multidestino, Trecho 1..N.
+  segmento?: number;
   numeroVoo?: string;
   companhia?: string;
   origemIata?: string;
@@ -184,7 +188,7 @@ export type ViagemInput = Omit<
 
 // ---------- Pagamentos ----------
 
-export type TipoCartao = "agencia" | "cliente" | "terceiro";
+export type RecebimentoPagamento = "agencia" | "operadora" | "pendente";
 export type FormaPagamento =
   | "cartao_credito"
   | "cartao_debito"
@@ -196,11 +200,10 @@ export type FormaPagamento =
 export interface Pagamento extends Timestamps {
   id: ID;
   viagemId: ID;
-  companhiaAerea?: string;
   fornecedor: string;
   formaPagamento: FormaPagamento;
-  tipoCartao: TipoCartao;
-  nomeTitularTerceiro?: string;
+  recebimento: RecebimentoPagamento;
+  cartaoUtilizado?: string;
   valor: number;
   parcelas: number;
   dataPagamento: string;
@@ -211,6 +214,13 @@ export type PagamentoInput = Omit<
   Pagamento,
   "id" | "viagemId" | "criadoEm" | "atualizadoEm"
 >;
+
+export interface PagamentoLoteInput {
+  fornecedor: string;
+  dataPagamento: string;
+  observacoes?: string;
+  formas: Pick<PagamentoInput, "formaPagamento" | "recebimento" | "cartaoUtilizado" | "valor" | "parcelas">[];
+}
 
 // ---------- Reembolsos ----------
 
@@ -388,6 +398,13 @@ export interface VendaItem {
   seguroCompleto?: boolean;
   // Já incluso em outro item (ex.: no pacote) — não soma no valor total.
   foraDoTotal?: boolean;
+  comissao?: number;
+  // Hotel: nome, check-in/check-out e regime. Passeio/transfer/seguro usam
+  // nome e período também.
+  nome?: string;
+  dataInicio?: string;
+  dataFim?: string;
+  regimeAlimentacao?: string;
 }
 
 export interface Venda extends Timestamps {
